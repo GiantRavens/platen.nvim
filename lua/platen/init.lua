@@ -1,0 +1,689 @@
+-- platen.nvim — a typewriter for Neovim, on a letter-size page.
+--
+-- Geometry is pica: 10 characters per inch, 6 lines per inch. A US letter
+-- sheet (8.5 x 11 in) is therefore 85 columns x 66 rows, and one screen cell
+-- is one character position on paper. With 1-inch margins the text block is
+-- 65 x 54. Print (:PlatenPrint) uses Courier 12pt, which is exactly 10 cpi,
+-- and takes its line breaks from Neovim's own soft wrap, so the printed page
+-- matches the screen row for row, at the same line spacing.
+--
+-- Screen, top to bottom:
+--   desk         blank surround
+--   sheet        rows already typed on the current page, at the line spacing
+--   strike line  a one-row editing window: the only live row, as on a typewriter
+--   scale        pica ruler that moves with the paper; fixed pointer at strike
+--   machine      body of the typewriter, with a page/line/column readout
+--
+-- Horizontally the strike column is fixed and the sheet slides left under it
+-- as you type. A soft wrap at the right margin is the carriage return.
+
+local M = {}
+
+local PRESETS = {
+  -- margins in pica columns (left, right) and rows (top, bottom)
+  letter = { left = 10, right = 10, top = 6, bottom = 6 }, -- 1" all round: 65 x 54
+  screenplay = { left = 15, right = 10, top = 6, bottom = 5 }, -- 1.5" binding edge: 60 x 55
+  wide = { left = 6, right = 6, top = 3, bottom = 3 }, -- 0.6" sides, 0.5" top/bottom: 73 x 60
+}
+M.presets = PRESETS
+
+M.config = {
+  sheet = { width = 85, height = 66 }, -- US letter at pica (10 cpi, 6 lpi)
+  margins = "letter", -- preset name or { left, right, top, bottom }
+  spacing = 1, -- line spacing lever: 1, 1.5, 2, 2.5, 3
+  strike = 0.5, -- strike column: fraction of screen width, or an integer column
+  platen_row = 0.62, -- strike line: fraction of screen height
+  screen_rows = true, -- j/k move by wrapped row while active
+}
+
+local state = nil
+
+-- ---------------------------------------------------------------- geometry
+
+local function margins()
+  local m = M.config.margins
+  if type(m) == "string" then
+    m = PRESETS[m] or PRESETS.letter
+  end
+  return m
+end
+
+local function geometry()
+  local m = margins()
+  local SW, SH = M.config.sheet.width, M.config.sheet.height
+  local sp = M.config.spacing
+  local g = {
+    W = vim.o.columns,
+    H = vim.o.lines - vim.o.cmdheight, -- floats cover the statusline row too
+    SW = SW,
+    L = m.left,
+    top = m.top,
+    sp = sp,
+    TW = SW - m.left - m.right, -- text width (columns)
+    TH = SH - m.top - m.bottom, -- single-spaced lines in the text block
+  }
+  -- Typed rows per page: row j sits at line floor(j * sp) of the text block.
+  g.RPP = math.floor((g.TH - 1) / sp) + 1
+  g.R = math.max(1, math.min(g.H - 3, math.floor(g.H * M.config.platen_row)))
+  local s = M.config.strike
+  local want = s < 1 and math.floor(g.W * s) or s
+  -- Carriage travel is bounded: the sheet can't leave the screen. Holding the
+  -- strike column for a whole row needs S in [L + TW - 1, W - SW + L].
+  local lo, hi = g.L + g.TW - 1, math.max(g.L, g.W - g.SW + g.L)
+  g.S = (lo <= hi) and math.max(lo, math.min(want, hi)) or hi
+  return g
+end
+
+-- Line offset (in single-spaced screen rows) of typed row j on its page.
+local function line_of(j, sp)
+  return math.floor(j * sp + 1e-9)
+end
+
+-- ------------------------------------------------------------- highlights
+
+local function highlights()
+  local set = function(name, val)
+    val.default = true
+    vim.api.nvim_set_hl(0, name, val)
+  end
+  set("PlatenDesk", { bg = "#1c1a18" })
+  set("PlatenPaper", { fg = "#1f1d1a", bg = "#f3eee2" })
+  set("PlatenScale", { fg = "#cfc9bb", bg = "#2b2926" })
+  set("PlatenScaleMajor", { fg = "#f3eee2", bg = "#2b2926", bold = true })
+  set("PlatenStop", { fg = "#c8553d", bg = "#2b2926", bold = true })
+  set("PlatenPointer", { fg = "#1f1d1a", bg = "#d9b44a", bold = true })
+  set("PlatenMachine", { fg = "#8f897c", bg = "#3a3733" })
+end
+
+-- ---------------------------------------------------------------- windows
+
+-- A click goes to whatever window is under the pointer. Every platen layer but
+-- the one-row page refuses focus, so a click on the desk, scale or sheet lands
+-- on the hidden origin window, and entering a normal window means "leave". The
+-- page is buffer-local, so swallow the clicks there while the carriage is up.
+local MOUSE = { "<LeftMouse>", "<2-LeftMouse>", "<3-LeftMouse>", "<4-LeftMouse>", "<LeftDrag>",
+  "<LeftRelease>", "<RightMouse>", "<RightDrag>", "<RightRelease>", "<MiddleMouse>" }
+local MOUSE_MODES = { "n", "i", "x", "s" }
+
+local function float(buf, cfg, enter)
+  cfg = vim.tbl_extend("force", {
+    relative = "editor",
+    style = "minimal",
+    border = "none",
+    focusable = false,
+  }, cfg)
+  return vim.api.nvim_open_win(buf, enter or false, cfg)
+end
+
+local function scratch()
+  local b = vim.api.nvim_create_buf(false, true)
+  vim.bo[b].bufhidden = "wipe"
+  return b
+end
+
+local function place(win, row, col, width, height)
+  vim.api.nvim_win_set_config(win, {
+    relative = "editor",
+    row = row,
+    col = col,
+    width = math.max(1, width),
+    height = math.max(1, height),
+  })
+end
+
+local function wrap_options(win)
+  local wo = vim.wo[win]
+  wo.wrap = true -- soft wrap at the right margin; wrapping is the carriage return
+  wo.linebreak = true -- break at word boundaries
+  wo.breakindent = false
+  wo.showbreak = ""
+  wo.list = false
+end
+
+-- ------------------------------------------------------------ measurement
+
+-- Screen rows of buffer line l (1-based) in win, through display column
+-- vcol_end (exclusive), or the whole line when nil.
+local function rows_of(win, l, vcol_end)
+  local opts = { start_row = l - 1, end_row = l - 1 }
+  if vcol_end then
+    opts.start_vcol, opts.end_vcol = 0, vcol_end
+  end
+  return vim.api.nvim_win_text_height(win, opts).all
+end
+
+-- Wrapped rows of line l exactly as win displays them: a list of strings.
+-- Each row boundary is found by binary search over the line's characters,
+-- asking Neovim how many rows the prefix through that character occupies.
+local function line_rows(win, l, text)
+  if text == "" then
+    return { "" }
+  end
+  local h = rows_of(win, l)
+  local starts = { 1 }
+  if h > 1 then
+    local pos = vim.str_utf_pos(text)
+    local function height_through(i)
+      local vc = vim.fn.virtcol({ l, pos[i] }, 1, win)[1] - 1
+      return rows_of(win, l, vc + 1)
+    end
+    local lo = 1
+    for k = 2, h do
+      -- first character index whose prefix spans k rows
+      local a, b = lo, #pos
+      while a < b do
+        local mid = math.floor((a + b) / 2)
+        if height_through(mid) >= k then
+          b = mid
+        else
+          a = mid + 1
+        end
+      end
+      table.insert(starts, pos[a])
+      lo = a
+    end
+  end
+  local rows = {}
+  for i, s in ipairs(starts) do
+    local e = starts[i + 1] and (starts[i + 1] - 1) or #text
+    rows[i] = (text:sub(s, e):gsub("%s+$", ""):gsub("\t", "    "))
+  end
+  return rows
+end
+
+-- Cursor position in document rows: zero-based row from the top of the
+-- document, and the cursor's row index within its own line.
+local function cursor_rows(win)
+  local lnum = vim.api.nvim_win_get_cursor(win)[1]
+  local above = 0
+  if lnum > 1 then
+    above = vim.api.nvim_win_text_height(win, { start_row = 0, end_row = lnum - 2 }).all
+  end
+  local vc = vim.api.nvim_win_call(win, function()
+    return vim.fn.virtcol(".") - 1
+  end)
+  local within = rows_of(win, lnum, vc + 1) - 1
+  return above + within, within, lnum
+end
+
+-- The `n` rows immediately above the cursor's row, nearest last.
+local function rows_above(win, n, within, lnum)
+  local out = {}
+  local buf = vim.api.nvim_win_get_buf(win)
+  local l = lnum
+  local rows = line_rows(win, l, vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1])
+  local idx = within -- rows[1..within] are above the cursor in its own line
+  while #out < n do
+    if idx >= 1 then
+      table.insert(out, 1, rows[idx])
+      idx = idx - 1
+    else
+      l = l - 1
+      if l < 1 then
+        break
+      end
+      rows = line_rows(win, l, vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1])
+      idx = #rows
+    end
+  end
+  return out
+end
+
+-- ------------------------------------------------------------------- scale
+
+local function draw_scale(g, sheet_col)
+  local cells, hls = {}, {}
+  local stop_l, stop_r = g.L, g.L + g.TW
+  for x = 0, g.W - 1 do
+    cells[x + 1] = " "
+  end
+  for x = 0, g.W - 1 do
+    local s = x - sheet_col
+    if s >= 0 and s <= g.SW then
+      if s % 10 == 0 then
+        local label = tostring(s)
+        for i = 1, #label do
+          if x + i <= g.W then
+            cells[x + i] = label:sub(i, i)
+            table.insert(hls, { x + i - 1, "PlatenScaleMajor" })
+          end
+        end
+      elseif cells[x + 1] == " " then
+        cells[x + 1] = (s % 5 == 0) and "|" or "'"
+      end
+      if s == stop_l or s == stop_r then
+        -- margin stop: a red ▾ on a tick, or a red numeral if a label sits there
+        if s % 10 ~= 0 then
+          cells[x + 1] = "▾"
+        end
+        table.insert(hls, { x, "PlatenStop" })
+      end
+    end
+  end
+  local buf = vim.api.nvim_win_get_buf(state.scale)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { table.concat(cells) })
+  vim.api.nvim_buf_clear_namespace(buf, state.ns, 0, -1)
+  local byte_of = function(x) -- cells may be multibyte (▾)
+    return #table.concat(cells, "", 1, x)
+  end
+  for _, h in ipairs(hls) do
+    local b0 = byte_of(h[1])
+    vim.api.nvim_buf_set_extmark(buf, state.ns, 0, b0, { end_col = b0 + #cells[h[1] + 1], hl_group = h[2] })
+  end
+  local p0 = byte_of(g.S)
+  vim.api.nvim_buf_set_extmark(buf, state.ns, 0, p0,
+    { end_col = p0 + #cells[g.S + 1], hl_group = "PlatenPointer", priority = 200 })
+end
+
+local function draw_machine(g, page, rp, c)
+  local buf = vim.api.nvim_win_get_buf(state.machine)
+  local m = margins()
+  local info = string.format("page %d    line %d of %d    col %d of %d    spacing %s    margins %d / %d",
+    page + 1, rp + 1, g.RPP, c + 1, g.TW, tostring(g.sp), m.left, m.right)
+  local pad = math.max(0, math.floor((g.W - vim.fn.strdisplaywidth(info)) / 2))
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "", string.rep(" ", pad) .. info })
+end
+
+-- ---------------------------------------------------------------- carriage
+
+local function carriage()
+  if not state or not vim.api.nvim_win_is_valid(state.page) then
+    return
+  end
+  local g = geometry()
+  local win = state.page
+
+  -- The strike line: a one-row window. Size it first so wrapping is current.
+  place(win, g.R, 0, g.TW, 1)
+
+  -- Vertical: which page, and which typed row of it, the cursor is on.
+  local dr, within, lnum = cursor_rows(win)
+  local page, rp = math.floor(dr / g.RPP), dr % g.RPP
+
+  -- Horizontal: cursor column within its wrapped row (wincol validates it).
+  local c = vim.api.nvim_win_call(win, function()
+    return vim.fn.wincol() - 1
+  end)
+  local sheet_col = math.max(0, math.min(g.S - g.L - c, math.max(0, g.W - g.SW)))
+
+  -- The sheet: rows already typed on this page, placed at the line spacing,
+  -- counted back from the strike line. Its top edge is the page's top margin.
+  local cur_line = line_of(rp, g.sp)
+  local sheet_top = math.max(0, g.R - cur_line - g.top)
+  local visible = {} -- typed rows of this page that land on screen
+  for j = rp - 1, 0, -1 do
+    if g.R - (cur_line - line_of(j, g.sp)) < 0 then
+      break
+    end
+    table.insert(visible, 1, j)
+  end
+  local above = rows_above(win, #visible, within, lnum)
+  -- The page window starts at the top of the cursor's paragraph so Neovim
+  -- never scrolls part of a line (which would paint "<<<" over the text). Its
+  -- rows above the strike line are hidden under the sheet, which sits on top
+  -- and shows those rows at the line spacing instead.
+  local ptop = math.max(0, g.R - within)
+  local cover_top = math.min(sheet_top, ptop)
+
+  local pad = string.rep(" ", g.L)
+  local lines = {}
+  for y = cover_top, g.R - 1 do
+    lines[#lines + 1] = ""
+  end
+  for i, j in ipairs(visible) do
+    local y = g.R - (cur_line - line_of(j, g.sp))
+    local text = above[i - (#visible - #above)]
+    if text and y >= sheet_top and y < g.R then
+      lines[y - cover_top + 1] = pad .. text
+    end
+  end
+  local sbuf = vim.api.nvim_win_get_buf(state.sheet)
+  vim.api.nvim_buf_set_lines(sbuf, 0, -1, false, #lines > 0 and lines or { "" })
+  vim.api.nvim_buf_clear_namespace(sbuf, state.ns, 0, -1)
+  for y = cover_top, sheet_top - 1 do -- above this sheet's top edge: desk
+    vim.api.nvim_buf_set_extmark(sbuf, state.ns, y - cover_top, 0, { line_hl_group = "PlatenDesk" })
+  end
+
+  place(state.desk, 0, 0, g.W, g.H)
+  place(win, ptop, sheet_col + g.L, g.TW, g.R - ptop + 1)
+  place(state.strip, g.R, sheet_col, g.SW, 1)
+  if g.R > cover_top then
+    place(state.sheet, cover_top, sheet_col, g.SW, g.R - cover_top)
+    vim.api.nvim_win_set_config(state.sheet, { hide = false })
+  else
+    vim.api.nvim_win_set_config(state.sheet, { hide = true })
+  end
+  place(state.scale, g.R + 1, 0, g.W, 1)
+  place(state.machine, g.R + 2, 0, g.W, g.H - g.R - 2)
+
+  -- Cursor on the strike line: the page window's bottom row.
+  vim.api.nvim_win_call(win, function()
+    local height = vim.api.nvim_win_get_height(win)
+    for _ = 1, 4 do
+      local delta = vim.fn.winline() - height
+      if delta == 0 then
+        break
+      end
+      vim.cmd("noautocmd normal! " .. math.abs(delta) .. (delta > 0 and "\5" or "\25")) -- <C-e> / <C-y>
+    end
+  end)
+
+  draw_scale(g, sheet_col)
+  draw_machine(g, page, rp, c)
+end
+
+-- ---------------------------------------------------------------- lifecycle
+
+local function page_options(win)
+  wrap_options(win)
+  local wo = vim.wo[win]
+  wo.smoothscroll = true -- one-row window shows the cursor's row of a wrapped line
+  wo.scrolloff = 0
+  wo.sidescrolloff = 0
+  wo.number = false
+  wo.relativenumber = false
+  wo.signcolumn = "no"
+  wo.foldcolumn = "0"
+  wo.cursorline = false
+  wo.winhighlight = "NormalFloat:PlatenPaper,Normal:PlatenPaper,EndOfBuffer:PlatenPaper"
+  wo.fillchars = "eob: "
+end
+
+function M.enable()
+  if state then
+    return
+  end
+  local g = geometry()
+  if g.W < g.SW then
+    vim.notify(("platen: screen is %d columns; a letter sheet needs %d"):format(g.W, g.SW), vim.log.levels.WARN)
+  end
+  highlights()
+  local origin = vim.api.nvim_get_current_win()
+  local buf = vim.api.nvim_get_current_buf()
+  local cursor = vim.api.nvim_win_get_cursor(origin)
+  state = { origin = origin, buf = buf, ns = vim.api.nvim_create_namespace("platen") }
+
+  state.desk = float(scratch(), { row = 0, col = 0, width = g.W, height = g.H, zindex = 40 })
+  state.strip = float(scratch(), { row = g.R, col = 0, width = g.SW, height = 1, zindex = 45 }) -- paper behind the strike line
+  state.sheet = float(scratch(), { row = 0, col = 0, width = g.SW, height = 1, zindex = 52 }) -- typed rows, over the page window
+  state.scale = float(scratch(), { row = g.R + 1, col = 0, width = g.W, height = 1, zindex = 60 })
+  state.machine = float(scratch(), { row = g.R + 2, col = 0, width = g.W, height = 1, zindex = 55 })
+  state.page = float(buf, { row = g.R, col = 0, width = g.TW, height = 1, zindex = 50, focusable = true }, true)
+  vim.wo[state.desk].winhighlight = "NormalFloat:PlatenDesk"
+  vim.wo[state.sheet].winhighlight = "NormalFloat:PlatenPaper"
+  vim.wo[state.strip].winhighlight = "NormalFloat:PlatenPaper"
+  vim.wo[state.scale].winhighlight = "NormalFloat:PlatenScale"
+  vim.wo[state.machine].winhighlight = "NormalFloat:PlatenMachine"
+  page_options(state.page)
+  vim.api.nvim_win_set_cursor(state.page, cursor)
+
+  if M.config.screen_rows then
+    for _, mode in ipairs({ "n", "x" }) do
+      vim.keymap.set(mode, "j", "gj", { buffer = buf })
+      vim.keymap.set(mode, "k", "gk", { buffer = buf })
+    end
+  end
+
+  for _, key in ipairs(MOUSE) do
+    vim.keymap.set(MOUSE_MODES, key, "<Nop>", { buffer = buf, desc = "platen: clicks keep the carriage" })
+  end
+
+  state.augroup = vim.api.nvim_create_augroup("platen", { clear = true })
+  vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "TextChanged", "TextChangedI", "InsertEnter", "InsertLeave" }, {
+    group = state.augroup,
+    callback = function()
+      if state and vim.api.nvim_get_current_win() == state.page then
+        carriage()
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("VimResized", { group = state.augroup, callback = carriage })
+  vim.api.nvim_create_autocmd("WinClosed", {
+    group = state.augroup,
+    pattern = tostring(state.page),
+    callback = function()
+      vim.schedule(M.disable)
+    end,
+  })
+  vim.api.nvim_create_autocmd("WinEnter", {
+    group = state.augroup,
+    callback = function()
+      local w = vim.api.nvim_get_current_win()
+      if not state or w == state.page or vim.api.nvim_win_get_config(w).relative ~= "" then
+        return
+      end
+      if w == state.origin then
+        -- the origin sits under the desk and is never a real destination
+        -- (a click that got past the mappings): back to the page
+        vim.schedule(function()
+          if state and vim.api.nvim_win_is_valid(state.page) then
+            vim.api.nvim_set_current_win(state.page)
+          end
+        end)
+      else
+        vim.schedule(M.disable)
+      end
+    end,
+  })
+
+  carriage()
+end
+
+function M.disable()
+  if not state then
+    return
+  end
+  local s = state
+  state = nil
+  pcall(vim.api.nvim_del_augroup_by_id, s.augroup)
+  if M.config.screen_rows then
+    for _, mode in ipairs({ "n", "x" }) do
+      pcall(vim.keymap.del, mode, "j", { buffer = s.buf })
+      pcall(vim.keymap.del, mode, "k", { buffer = s.buf })
+    end
+  end
+  for _, key in ipairs(MOUSE) do
+    pcall(vim.keymap.del, MOUSE_MODES, key, { buffer = s.buf })
+  end
+  local cursor
+  if vim.api.nvim_win_is_valid(s.page) then
+    cursor = vim.api.nvim_win_get_cursor(s.page)
+  end
+  for _, w in ipairs({ s.page, s.machine, s.scale, s.sheet, s.strip, s.desk }) do
+    if w and vim.api.nvim_win_is_valid(w) then
+      pcall(vim.api.nvim_win_close, w, true)
+    end
+  end
+  if vim.api.nvim_win_is_valid(s.origin) then
+    vim.api.nvim_set_current_win(s.origin)
+    if cursor and vim.api.nvim_win_get_buf(s.origin) == s.buf then
+      pcall(vim.api.nvim_win_set_cursor, s.origin, cursor)
+    end
+  end
+end
+
+function M.toggle()
+  if state then
+    M.disable()
+  else
+    M.enable()
+  end
+end
+
+function M.is_enabled()
+  return state ~= nil
+end
+
+function M._state()
+  return state
+end
+
+function M._geometry()
+  return geometry()
+end
+
+-- ---------------------------------------------------------- the levers
+
+local SPACINGS = { 1, 1.5, 2, 2.5, 3 }
+M.spacings = SPACINGS
+
+-- Margin stops: a preset name, or left right [top bottom] in pica.
+function M.set_margins(spec)
+  local m
+  if type(spec) == "string" and PRESETS[spec] then
+    m = spec
+  elseif type(spec) == "table" then
+    local cur = margins()
+    m = {
+      left = spec.left or spec[1] or cur.left,
+      right = spec.right or spec[2] or cur.right,
+      top = spec.top or spec[3] or cur.top,
+      bottom = spec.bottom or spec[4] or cur.bottom,
+    }
+    local SW, SH = M.config.sheet.width, M.config.sheet.height
+    if m.left < 0 or m.right < 0 or m.left + m.right > SW - 10 or m.top + m.bottom > SH - 6 then
+      vim.notify("platen: margins leave too little paper", vim.log.levels.ERROR)
+      return false
+    end
+  else
+    vim.notify("platen: margins take a preset (" .. table.concat(vim.tbl_keys(PRESETS), ", ")
+      .. ") or LEFT RIGHT [TOP BOTTOM] in pica", vim.log.levels.ERROR)
+    return false
+  end
+  M.config.margins = m
+  carriage()
+  return true
+end
+
+-- Line spacing lever: 1, 1.5, 2, 2.5, 3 (6 lpi steps of half a line).
+function M.set_spacing(sp)
+  sp = tonumber(sp)
+  if not sp or not vim.tbl_contains(SPACINGS, sp) then
+    vim.notify("platen: spacing is one of 1, 1.5, 2, 2.5, 3", vim.log.levels.ERROR)
+    return false
+  end
+  M.config.spacing = sp
+  carriage()
+  return true
+end
+
+-- ------------------------------------------------------------------- print
+
+-- Lay the buffer out exactly as the strike line wraps it (a hidden window of
+-- the text width, same wrap options). Returns pages of row strings.
+function M.layout(buf)
+  buf = buf or vim.api.nvim_get_current_buf()
+  local g = geometry()
+  local win = vim.api.nvim_open_win(buf, false, {
+    relative = "editor", row = 0, col = 0, width = g.TW, height = 10, hide = true, style = "minimal",
+  })
+  wrap_options(win)
+  local rows = {}
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  vim.api.nvim_win_call(win, function()
+    for l, text in ipairs(lines) do
+      vim.list_extend(rows, line_rows(win, l, text))
+    end
+  end)
+  vim.api.nvim_win_close(win, true)
+  local pages = {}
+  for i, r in ipairs(rows) do
+    local p = math.floor((i - 1) / g.RPP) + 1
+    pages[p] = pages[p] or {}
+    table.insert(pages[p], r)
+  end
+  if #pages == 0 then
+    pages[1] = {}
+  end
+  return pages, g
+end
+
+-- UTF-8 row -> WinAnsi bytes for the standard Courier font.
+local WINANSI = {
+  [0x2014] = 0x97, [0x2013] = 0x96, [0x2018] = 0x91, [0x2019] = 0x92,
+  [0x201C] = 0x93, [0x201D] = 0x94, [0x2026] = 0x85, [0x2022] = 0x95,
+}
+local function pdf_string(s)
+  local out = {}
+  for _, cp in ipairs(vim.fn.str2list(s)) do -- LuaJIT has no utf8 library
+    local b = cp < 0x80 and cp or WINANSI[cp] or ((cp >= 0xA0 and cp <= 0xFF) and cp) or 0x3F
+    if b == 0x28 or b == 0x29 or b == 0x5C then
+      table.insert(out, "\\" .. string.char(b))
+    elseif b >= 0x80 then
+      table.insert(out, string.format("\\%03o", b))
+    else
+      table.insert(out, string.char(b))
+    end
+  end
+  return "(" .. table.concat(out) .. ")"
+end
+
+-- Minimal PDF: US letter, Courier 12pt (7.2pt advance = 10 cpi), leading
+-- 12pt x spacing (6 lpi single), text block at the pica margins.
+function M.pdf(pages, g)
+  g = g or geometry()
+  local m = margins()
+  local x0 = m.left * 7.2
+  local y0 = 792 - m.top * 12 - 9 -- first baseline: top margin, then cap height
+  local objs = {}
+  local function add(s)
+    table.insert(objs, s)
+    return #objs
+  end
+  add("<< /Type /Catalog /Pages 2 0 R >>")
+  add("PAGES") -- placeholder, filled below
+  local font = add("<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>")
+  local kids = {}
+  for _, rows in ipairs(pages) do
+    local body = { "BT", "/F1 12 Tf", string.format("%g TL", 12 * g.sp), string.format("%.2f %.2f Td", x0, y0) }
+    for _, r in ipairs(rows) do
+      table.insert(body, pdf_string(r) .. " Tj T*")
+    end
+    table.insert(body, "ET")
+    local stream = table.concat(body, "\n")
+    local content = add(string.format("<< /Length %d >>\nstream\n%s\nendstream", #stream, stream))
+    local page = add(string.format(
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>",
+      font, content))
+    table.insert(kids, page .. " 0 R")
+  end
+  objs[2] = string.format("<< /Type /Pages /Kids [%s] /Count %d >>", table.concat(kids, " "), #kids)
+  local out, offsets = { "%PDF-1.4\n%\226\227\207\211\n" }, {}
+  local pos = #out[1]
+  for i, o in ipairs(objs) do
+    local chunk = string.format("%d 0 obj\n%s\nendobj\n", i, o)
+    offsets[i] = pos
+    table.insert(out, chunk)
+    pos = pos + #chunk
+  end
+  local xref = { "xref", string.format("0 %d", #objs + 1), "0000000000 65535 f " }
+  for _, off in ipairs(offsets) do
+    table.insert(xref, string.format("%010d 00000 n ", off))
+  end
+  table.insert(out, table.concat(xref, "\n") .. "\n")
+  table.insert(out, string.format("trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", #objs + 1, pos))
+  return table.concat(out)
+end
+
+function M.print(path, open)
+  local buf = state and state.buf or vim.api.nvim_get_current_buf()
+  if not path or path == "" then
+    local name = vim.api.nvim_buf_get_name(buf)
+    path = (name ~= "" and vim.fn.fnamemodify(name, ":r") or "platen") .. ".pdf"
+  end
+  local pages, g = M.layout(buf)
+  local f = assert(io.open(path, "wb"))
+  f:write(M.pdf(pages, g))
+  f:close()
+  vim.notify(("platen: %d page(s) -> %s"):format(#pages, path))
+  if open then
+    vim.ui.open(path)
+  end
+  return path, pages
+end
+
+function M.setup(opts)
+  M.config = vim.tbl_deep_extend("force", M.config, opts or {})
+end
+
+return M
