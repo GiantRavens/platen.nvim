@@ -70,15 +70,22 @@ do
     local text = ...
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { text, "", "— a short line —", text })
     local pages = require("platen").layout(0)
-    -- ground truth: a visible window of the same width, read off the screen grid
+    -- ground truth: a visible window of the same width, read off the screen grid.
+    -- A split, not a float: with no UI attached (headless --embed), floats are
+    -- never composited onto the grid screenstring() reads, so a float here
+    -- silently reads the 200-column window behind it.
     local g = require("platen")._geometry()
-    local w = vim.api.nvim_open_win(0, false, { relative = "editor", row = 0, col = 0, width = g.TW, height = 60 })
+    vim.cmd("topleft vsplit")
+    local w = vim.api.nvim_get_current_win()
+    vim.api.nvim_win_set_width(w, g.TW)
     vim.wo[w].wrap = true; vim.wo[w].linebreak = true
+    vim.wo[w].number = false; vim.wo[w].signcolumn = "no"; vim.wo[w].foldcolumn = "0"
     vim.cmd("redraw")
+    local top, left = unpack(vim.api.nvim_win_get_position(w))
     local truth = {}
-    for row = 1, 60 do
+    for row = top + 1, top + 60 do
       local s = ""
-      for col = 1, g.TW do s = s .. vim.fn.screenstring(row, col) end
+      for col = left + 1, left + g.TW do s = s .. vim.fn.screenstring(row, col) end
       s = s:gsub("%s+$", "")
       if s ~= "" or row <= #pages[1] then table.insert(truth, s) end
     end
