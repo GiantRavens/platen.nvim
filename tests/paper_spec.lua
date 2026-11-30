@@ -4,7 +4,7 @@ local root = vim.fn.getcwd()
 local fails = 0
 local function check(label, ok, detail)
   if not ok then fails = fails + 1 end
-  io.stdout:write(("%s %s%s\n"):format(ok and "ok  " or "FAIL", label, detail and ("  (" .. detail .. ")") or ""))
+  io.stdout:write(("%s %s%s\n"):format(ok and "ok  " or "FAIL", label, (not ok and detail) and ("  (" .. detail .. ")") or ""))
 end
 
 local para = "Tell me, Muse, of the man of many ways, who was driven far journeys, after he had "
@@ -180,6 +180,16 @@ do
   end
   vim.rpcrequest(chan, "nvim_command", "Platen off")
   check("Platen off still turns it off", lua("return require('platen')._state() == nil"))
+  vim.fn.jobstop(chan)
+end
+
+-- :checkhealth platen finds the module and reports no errors on a wide screen.
+do
+  local chan, lua = child(200, 40)
+  vim.rpcrequest(chan, "nvim_command", "checkhealth platen")
+  local text = lua("return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\\n')")
+  check("checkhealth platen: found, no errors or warnings",
+    text:find("Neovim", 1, true) ~= nil and not text:find("ERROR", 1, true) and not text:find("WARNING", 1, true), text)
   vim.fn.jobstop(chan)
 end
 
