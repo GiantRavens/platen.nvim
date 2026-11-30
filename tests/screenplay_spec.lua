@@ -9,7 +9,7 @@ local function check(label, ok, detail)
 end
 
 local function child(opts)
-  local chan = vim.fn.jobstart({ "nvim", "--embed", "--headless", "-u", "NONE", "--cmd", "set rtp^=" .. root }, { rpc = true })
+  local chan = vim.fn.jobstart({ "nvim", "--embed", "--headless", "-n", "-u", "NONE", "--cmd", "set rtp^=" .. root }, { rpc = true })
   local function lua(code, ...) return vim.rpcrequest(chan, "nvim_exec_lua", code, { ... }) end
   lua("vim.o.columns, vim.o.lines = 200, 40; vim.cmd.runtime('plugin/platen.lua')")
   if opts and opts.name then lua("vim.api.nvim_buf_set_name(0, ...)", opts.name) end
@@ -38,6 +38,39 @@ end
 local function lines(lua) return lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)") end
 local function indent(s) return #s:match("^ *") end
 local function show(t) return "\n" .. table.concat(vim.tbl_map(function(l) return "|" .. l .. "|" end, t), "\n") end
+
+-- Fountain's reading of a dialogue block (spec: fountain.io/syntax): after a
+-- character line, a line wrapped in ( ) is a parenthetical, anything else up
+-- to the blank line is dialogue. Returns the problems a Fountain parser would
+-- misread: a "(" line with no ")" (its tail becomes dialogue), a character
+-- line with a blank after it, a speech with no blank before the next action.
+local function fountain_problems(b)
+  local out = {}
+  local i = 1
+  while i <= #b do
+    local t = vim.trim(b[i])
+    local blank_before = i == 1 or vim.trim(b[i - 1]) == ""
+    local is_char = t ~= "" and t == t:upper() and t:match("%a") and not t:match("^%u%u%u?[%./ ]")
+      and not t:match("TO:$") and #b[i]:match("^ *") == 22
+    if blank_before and is_char then
+      if not b[i + 1] or vim.trim(b[i + 1]) == "" then
+        out[#out + 1] = ("line %d: character with nothing after it"):format(i)
+      end
+      local j = i + 1
+      while b[j] and vim.trim(b[j]) ~= "" do
+        local u = vim.trim(b[j])
+        if u:sub(1, 1) == "(" and u:sub(-1) ~= ")" then
+          out[#out + 1] = ("line %d: parenthetical not closed on its line"):format(j)
+        end
+        j = j + 1
+      end
+      i = j
+    else
+      i = i + 1
+    end
+  end
+  return out
+end
 
 local speech = "They are coming out of the woodwork, everybody we ever put away, "
   .. "and every one of them wants a piece of us."
@@ -208,6 +241,36 @@ do
   for i = 3, #b - 1 do hang = hang and #b[i]:match("^ *") == 17 end
   check("a wrapped parenthetical opens at 16 and hangs at 17 inside the (", b[2]:match("^                %(") ~= nil
     and #b >= 4 and hang and b[#b - 1]:match("%)$") ~= nil, show(b))
+  vim.fn.jobstop(chan)
+end
+
+-- 2e. Fountain buffer: a long parenthetical stays one line, and the whole
+-- scene reads clean by Fountain's dialogue-block rules.
+do
+  local chan, lua = child({ name = "brick.fountain" })
+  local type = typer(chan)
+  lua("require('platen').enable()")
+  type("i<Tab>steel<Tab>starting the engine and looking back over his shoulder<CR>")
+  type(speech .. "<CR><Tab>brick<CR>Go.<Esc>")
+  local b = lines(lua)
+  check("fountain: the long parenthetical is one line, opened and closed",
+    b[2] == string.rep(" ", 16) .. "(starting the engine and looking back over his shoulder)", show(b))
+  check("fountain: dialogue after it still breaks at 45", b[3] and #b[3] <= 45 and #b[4] <= 45, show(b))
+  local probs = fountain_problems(b)
+  check("fountain: the scene reads clean by Fountain's dialogue-block rules", #probs == 0,
+    table.concat(probs, "; ") .. show(b))
+  vim.fn.jobstop(chan)
+
+  -- the same keys in a plain buffer wrap the parenthetical, which the checker flags:
+  -- proof the checker sees the misparse it guards against
+  chan, lua = child()
+  type = typer(chan)
+  lua("require('platen').enable()")
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  type("i<Tab>steel<Tab>starting the engine and looking back over his shoulder<CR>Go.<Esc>")
+  b = lines(lua)
+  check("plain buffer: the parenthetical wraps typewriter-style, and the checker flags it for Fountain",
+    #b >= 4 and #fountain_problems(b) > 0, show(b))
   vim.fn.jobstop(chan)
 end
 

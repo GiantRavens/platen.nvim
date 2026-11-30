@@ -55,7 +55,8 @@ already draws the spaces exactly.
   indent would make it a character line.
 - **Parentheticals.** Choosing Parenthetical types `(`. Enter closes it with
   `)` if you did not. A parenthetical that wraps hangs one column in (indent
-  17), inside its `(`, as typed scripts do.
+  17), inside its `(`, as typed scripts do. In a Fountain file it does not
+  wrap: it stays one line, so Fountain reads it whole (see Fountain below).
 - **Clean lines.** Leaving insert mode on a line of nothing but spaces empties
   it, because Fountain does not count a line of spaces as blank. Text pasted
   into an uppercase element is uppercased when you leave insert mode.
@@ -120,9 +121,12 @@ Enter table are Fountain's rules:
   scene heading in the file.
 - Leaving dialogue for action with Enter on an empty line puts a blank line
   first, so Fountain does not read the action as more of the speech.
-- A parenthetical that wraps is the one place Fountain reads differently:
-  Fountain takes the lines after the first as dialogue. Keep parentheticals
-  to one line, as screenplay style already asks.
+- A parenthetical is a line wrapped in `(` and `)`. If it breaks across lines,
+  Fountain reads the lines after the break as dialogue. So in a Fountain
+  buffer (a `.fountain` name or the `fountain` filetype) a parenthetical never
+  hard-wraps. A long one stays one line and runs past the 5.5" edge toward the
+  margin. In any other buffer it wraps at 40 and hangs at 17, typewriter
+  style. Screenplay style keeps parentheticals short either way.
 - A transition must be uppercase, have blank lines around it, and end in
   `TO:`. Other transitions, such as `FADE OUT.` or `FADE IN:`, still sit flush
   right. Fountain reads them as action, but it keeps their leading spaces, so

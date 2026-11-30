@@ -71,9 +71,12 @@ element it is:
     action          0      60         as typed
     shot            0      60         upper
     dialogue        10     45         as typed
-    parenthetical   16     40         as typed, ( and ) added
+    parenthetical   16     40 *       as typed, ( and ) added
     character       22     -          upper
     transition      45     -          upper, moved flush right on Enter
+
+    * In a Fountain buffer a parenthetical does not wrap. It stays one line,
+      because Fountain reads anything after a break inside one as dialogue.
 
 In insert mode:
 

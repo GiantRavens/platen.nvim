@@ -12,7 +12,7 @@ local para = "Tell me, Muse, of the man of many ways, who was driven far journey
   .. "many the pains he suffered in his spirit on the wide sea, struggling for his own life."
 
 local function child(columns, lines)
-  local chan = vim.fn.jobstart({ "nvim", "--embed", "--headless", "-u", "NONE", "--cmd", "set rtp^=" .. root }, { rpc = true })
+  local chan = vim.fn.jobstart({ "nvim", "--embed", "--headless", "-n", "-u", "NONE", "--cmd", "set rtp^=" .. root }, { rpc = true })
   local function lua(code, ...) return vim.rpcrequest(chan, "nvim_exec_lua", code, { ... }) end
   lua(("vim.o.columns, vim.o.lines = %d, %d; vim.cmd.runtime(\"plugin/platen.lua\")"):format(columns, lines))
   return chan, lua

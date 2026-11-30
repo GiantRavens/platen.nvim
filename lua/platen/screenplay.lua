@@ -227,10 +227,18 @@ function M.indent(lnum)
   return vim.trim(prev) == "" and 0 or pi
 end
 
+-- A Fountain file: a parenthetical must stay one line there, because Fountain
+-- reads any line after a break inside one as dialogue.
+function M.is_fountain(buf)
+  buf = bufnr(buf)
+  return vim.bo[buf].filetype == "fountain" or vim.api.nvim_buf_get_name(buf):match("%.fountain$") ~= nil
+end
+
 -- textwidth follows the element under the cursor
 local function sync(buf)
   local l = vim.api.nvim_win_get_cursor(0)[1]
-  local w = EL[M.element(buf, l)].wrap
+  local el = M.element(buf, l)
+  local w = (el == "paren" and M.is_fountain(buf)) and 0 or EL[el].wrap
   if vim.bo[buf].textwidth ~= w then
     vim.bo[buf].textwidth = w
   end
