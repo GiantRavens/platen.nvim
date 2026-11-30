@@ -34,6 +34,7 @@ M.config = {
   strike = 0.5, -- strike column: fraction of screen width, or an integer column
   platen_row = 0.62, -- strike line: fraction of screen height
   screen_rows = true, -- j/k move by wrapped row while active
+  fountain = true, -- rolling in a .fountain buffer sets screenplay margins and mode
 }
 
 local state = nil
@@ -400,8 +401,15 @@ function M.enable()
   highlights()
   local origin = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_get_current_buf()
+  local fountain -- what rolling in a .fountain buffer changed, undone on roll-out
+  if M.config.fountain and (vim.bo[buf].filetype == "fountain" or vim.api.nvim_buf_get_name(buf):match("%.fountain$")) then
+    fountain = { margins = M.config.margins, attached = not require("platen.screenplay").is_attached(buf) }
+    M.config.margins = "screenplay"
+    require("platen.screenplay").attach(buf)
+    g = geometry()
+  end
   local cursor = vim.api.nvim_win_get_cursor(origin)
-  state = { origin = origin, buf = buf, ns = vim.api.nvim_create_namespace("platen") }
+  state = { origin = origin, buf = buf, ns = vim.api.nvim_create_namespace("platen"), fountain = fountain }
 
   state.desk = float(scratch(), { row = 0, col = 0, width = g.W, height = g.H, zindex = 40 })
   state.strip = float(scratch(), { row = g.R, col = 0, width = g.SW, height = 1, zindex = 45 }) -- paper behind the strike line
@@ -475,6 +483,12 @@ function M.disable()
   end
   local s = state
   state = nil
+  if s.fountain then -- a .fountain roll-in: put back the margins, and the mode if it set it
+    M.config.margins = s.fountain.margins
+    if s.fountain.attached then
+      require("platen.screenplay").detach(s.buf)
+    end
+  end
   pcall(vim.api.nvim_del_augroup_by_id, s.augroup)
   if M.config.screen_rows then
     for _, mode in ipairs({ "n", "x" }) do
@@ -565,6 +579,34 @@ function M.set_spacing(sp)
   M.config.spacing = sp
   carriage()
   return true
+end
+
+-- Screenplay mode on the current page: tab stops and element flow
+-- (doc/screenplay.md). Turning it on sets the screenplay margins.
+function M.screenplay(on)
+  local sp = require("platen.screenplay")
+  local buf = state and state.buf or vim.api.nvim_get_current_buf()
+  if on == nil then
+    on = not sp.is_attached(buf)
+  end
+  if on then
+    if not sp.is_attached(buf) then
+      M._margins_before_screenplay = M.config.margins
+    end
+    M.config.margins = "screenplay"
+    sp.attach(buf)
+  else
+    sp.detach(buf)
+    if M._margins_before_screenplay then
+      M.config.margins, M._margins_before_screenplay = M._margins_before_screenplay, nil
+    end
+  end
+  if state and state.fountain then
+    state.fountain = nil -- the writer took over the mode; roll-out leaves it as set
+  end
+  carriage()
+  vim.notify("platen: screenplay mode " .. (on and "on" or "off"))
+  return on
 end
 
 -- ------------------------------------------------------------------- print

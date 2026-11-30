@@ -23,6 +23,10 @@ COMMANDS                                         *platen-commands*
 :Platen spacing {n}
     Line spacing lever: 1, 1.5, 2, 2.5 or 3.
 
+:Platen screenplay [on|off]
+    Screenplay mode: tab stops and the Tab/Enter flow between elements. See
+    |platen-screenplay|. Turning it on sets the `screenplay` margins.
+
 :PlatenPrint [file]                              *:PlatenPrint*
     Write letter-size PDF pages (default: the buffer name with `.pdf`).
     With ! the PDF is opened afterwards.
@@ -56,6 +60,37 @@ BEHAVIOUR                                        *platen-behaviour*
   columns. On a narrower screen the sheet stops at the screen edge and the
   cursor travels the rest of the row.
 
+SCREENPLAY                                       *platen-screenplay*
+
+On the screenplay margins (60 columns from 1.5"), each element has a stop,
+counted from the left margin, and the leading spaces on a line say which
+element it is:
+
+    Element         Stop   Wraps at   Case ~
+    scene heading   0      60         upper (starts INT, EXT, EST, I/E)
+    action          0      60         as typed
+    shot            0      60         upper
+    dialogue        10     45         as typed
+    parenthetical   16     40         as typed, ( and ) added
+    character       22     -          upper
+    transition      45     -          upper, moved flush right on Enter
+
+In insert mode:
+
+    <CR>       End the element and go to the next: character and
+               parenthetical go to dialogue, dialogue and scene heading to
+               action (after a blank line), a transition to a scene heading.
+               On an empty line it drops back to an empty action line.
+    <Tab>      On an empty line, cycle action, character, transition, scene
+               heading, shot. After a character name, start a
+               parenthetical. On an empty dialogue line, make it a
+               parenthetical, and back.
+    <S-Tab>    Cycle the other way.
+
+The file stays plain spaced text, which is valid Fountain: Fountain ignores
+leading spaces outside action. Rolling in a `.fountain` buffer turns
+screenplay mode on (option `fountain`). Design notes: doc/screenplay.md.
+
 OPTIONS                                          *platen-options*
 
 Pass to `require("platen").setup()` or lazy.nvim `opts`:
@@ -65,6 +100,7 @@ Pass to `require("platen").setup()` or lazy.nvim `opts`:
     strike       0.5                           strike column: fraction or column
     platen_row   0.62                          strike line: fraction of height
     screen_rows  true                          j/k by wrapped row while on
+    fountain     true                          .fountain: screenplay mode
 
 HIGHLIGHTS                                       *platen-highlights*
 

@@ -8,6 +8,7 @@ vim.g.loaded_platen = true
 -- :Platen margins screenplay    preset (letter, screenplay, wide)
 -- :Platen margins 15 10 [6 6]   left right [top bottom], in pica
 -- :Platen spacing 2             line spacing lever: 1, 1.5, 2, 2.5, 3
+-- :Platen screenplay [on|off]   tab stops and Tab/Enter element flow
 vim.api.nvim_create_user_command("Platen", function(args)
   local p = require("platen")
   local a = args.fargs
@@ -28,8 +29,10 @@ vim.api.nvim_create_user_command("Platen", function(args)
     end
   elseif sub == "spacing" then
     p.set_spacing(a[2])
+  elseif sub == "screenplay" then
+    p.screenplay(a[2] == "on" or (a[2] ~= "off" and nil))
   else
-    vim.notify("platen: :Platen [on|off|margins ...|spacing N]", vim.log.levels.ERROR)
+    vim.notify("platen: :Platen [on|off|margins ...|spacing N|screenplay [on|off]]", vim.log.levels.ERROR)
   end
 end, {
   nargs = "*",
@@ -37,9 +40,11 @@ end, {
     local words = vim.split(line, "%s+", { trimempty = true })
     local n = #words + (line:match("%s$") and 1 or 0)
     if n <= 2 then
-      return { "on", "off", "margins", "spacing" }
+      return { "on", "off", "margins", "spacing", "screenplay" }
     elseif words[2] == "margins" then
       return vim.tbl_keys(require("platen").presets)
+    elseif words[2] == "screenplay" then
+      return { "on", "off" }
     elseif words[2] == "spacing" then
       return { "1", "1.5", "2", "2.5", "3" }
     end

@@ -1,0 +1,157 @@
+# Screenplay mode: design
+
+Status: design, 2026-11-29. Built in `lua/platen/screenplay.lua`, proven by `tests/screenplay_spec.lua`.
+
+## What it is
+
+A screenwriter at a typewriter set five tab stops and typed. The page was the
+format: the character name sat at one stop, dialogue at another, and Tab moved
+the carriage between them. Screenplay mode does the same thing. On the
+`screenplay` margins (1.5" left, 1" right, 60 columns of text), Tab and Enter
+move between the screenplay elements, put the cursor at the right stop, and
+wrap each element at its own width. The buffer holds plain spaced text, so the
+screen, the printed PDF and the file all match.
+
+## Elements, stops and widths
+
+The columns are pica columns counted from the left margin, which sits 1.5"
+from the paper edge. The inch figures are measured from the paper edge. These
+are the common Final Draft and studio-format values; published sources differ
+by a tenth of an inch here and there.
+
+| Element       | Paper edge     | Indent | Width | Case  | Wraps at |
+|---------------|----------------|-------:|------:|-------|---------:|
+| Scene heading | 1.5"           | 0      | 60    | UPPER | 60       |
+| Action        | 1.5"           | 0      | 60    | as typed | 60    |
+| Shot          | 1.5"           | 0      | 60    | UPPER | 60       |
+| Character     | 3.7"           | 22     | 38    | UPPER | none     |
+| Parenthetical | 3.1" to 5.5"   | 16     | 24    | as typed | 40    |
+| Dialogue      | 2.5" to 6.0"   | 10     | 35    | as typed | 45    |
+| Transition    | ends at 7.5"   | flush right | —  | UPPER | none     |
+
+The leading spaces on a line decide which element it is: 0 is scene heading,
+action or shot, 10 is dialogue, 16 is parenthetical, 22 is character, and 40 or
+more is a transition. A line at indent 0 is a scene heading when it starts with
+`INT`, `EXT`, `EST`, `INT./EXT`, `INT/EXT` or `I/E` followed by a dot or a space
+(the Fountain list). Otherwise it is a shot when Tab picked Shot for it, or
+action when nothing did.
+
+Since the indent is the element, nothing is stored beside the text. A file
+reopened tomorrow has the same elements, and print needs no change, because it
+already draws the spaces exactly.
+
+## Typing
+
+- **Case.** Scene headings, characters, shots and transitions are typed in
+  uppercase as you go.
+- **Wrapping.** Dialogue and parentheticals break at their right edge, and the
+  next line starts at the same stop, the way Vim breaks text at `textwidth`
+  with `autoindent`. Action and scene headings wrap softly at the margin like
+  any other platen text.
+- **Transitions.** A transition is typed at the 6.0" stop (indent 45). When
+  you leave the line with Enter, it moves right so that it ends on the right
+  margin: `CUT TO:` lands at indent 53. A transition longer than 20
+  characters stops at indent 40 and runs past the margin, because a smaller
+  indent would make it a character line.
+- **Parentheticals.** Choosing Parenthetical types `(`. Enter closes it with
+  `)` if you did not. A parenthetical that wraps hangs one column in (indent
+  17), inside its `(`, as typed scripts do.
+- **Clean lines.** Leaving insert mode on a line of nothing but spaces empties
+  it, because Fountain does not count a line of spaces as blank. Text pasted
+  into an uppercase element is uppercased when you leave insert mode.
+- **Tab in text.** Tab inside text inserts spaces (the mode sets
+  `expandtab`). Spaces move a line to another stop: an action line indented
+  by two Tabs (16 spaces) becomes a parenthetical. That is the cost of
+  decision 1.
+
+## Enter: end the element and go to the next
+
+| From          | Enter goes to | Blank line before the next? |
+|---------------|---------------|:---:|
+| Scene heading | Action        | yes |
+| Action        | Action        | yes |
+| Shot          | Action        | yes |
+| Character     | Dialogue      | no  |
+| Parenthetical | Dialogue      | no  |
+| Dialogue      | Action        | yes |
+| Transition    | Scene heading | yes |
+
+These are Final Draft's default "next element" rules. Enter on an empty line
+of any element other than Action turns it into an empty Action line, which is
+the way out of dialogue. Enter on an empty Action line adds a blank line, as
+usual. Enter in the middle of a line splits it, as usual. To start a new
+speaker after dialogue, press Enter and then Tab.
+
+## Tab: change the element of the line you are on
+
+- **Tab on an empty line** cycles through the elements: Action, Character,
+  Transition, Scene heading, Shot, then Action again. **Shift-Tab** cycles the
+  other way. Empty means nothing but spaces, so Tab re-indents the line to the
+  next stop.
+- **Tab at the end of a Character name** starts a Parenthetical on the next
+  line (`STEEL` Tab gives `(`).
+- **Tab on an empty Dialogue line** turns it into a Parenthetical, and Tab on
+  an empty Parenthetical (just `(`) turns it back into Dialogue.
+- **Tab inside text** that is none of the above inserts a Tab as usual.
+
+The usual case, from the end of an action paragraph:
+
+```
+Enter Tab   STEEL   Enter   So much for retirement!   Enter
+            ^character      ^dialogue                 ^action
+```
+
+## Fountain
+
+Fountain ignores leading spaces in every element except Action, so the spaced
+typescript is a valid `.fountain` file as it is. The blank-line rules in the
+Enter table are Fountain's rules:
+
+- A character line has a blank line before it and none after it.
+- Dialogue and parentheticals follow the character line directly. A dialogue
+  line broken at 45 columns is still dialogue, because Fountain allows manual
+  line breaks inside dialogue.
+- A scene heading has blank lines around it and starts with `INT`, `EXT` and
+  the like. A line typed after picking Scene heading or Shot with Tab, without
+  `INT` and the like (`KITCHEN`, `CLOSE ON THE PHONE`), is uppercase and flush
+  left. Fountain reads it as action, and so does the mode once the file is
+  reopened, because the pick is not saved. It prints the same either way.
+  Start it with `INT`, `EXT` and the like, or Fountain's `.`, to make it a
+  scene heading in the file.
+- Leaving dialogue for action with Enter on an empty line puts a blank line
+  first, so Fountain does not read the action as more of the speech.
+- A parenthetical that wraps is the one place Fountain reads differently:
+  Fountain takes the lines after the first as dialogue. Keep parentheticals
+  to one line, as screenplay style already asks.
+- A transition must be uppercase, have blank lines around it, and end in
+  `TO:`. Other transitions, such as `FADE OUT.` or `FADE IN:`, still sit flush
+  right. Fountain reads them as action, but it keeps their leading spaces, so
+  they print in the same place.
+
+On a `.fountain` buffer, screenplay mode turns on by itself when the carriage
+rolls in: `:Platen` sets the screenplay margins. On any other buffer,
+`:Platen screenplay` turns it on and off.
+
+## Decisions
+
+1. **The indent is the element** (2026-11-29). There is no hidden per-line
+   state. The reasons: it is how the typewriter worked, it survives saving and
+   reopening, print needs no change, and Fountain reads the result. The cost:
+   an action line that starts with ten spaces will be taken as dialogue. That
+   is rare in a screenplay, and Fountain's `!` exists for it.
+2. **Hard breaks in dialogue, soft wrap in action** (2026-11-29). Dialogue has
+   to break at 45 inside a 60-column window, which soft wrap cannot do. Action
+   already wraps at the margin, and leaving it soft keeps it easy to edit.
+3. **The keys are mapped only in screenplay mode** (2026-11-29). Tab, Shift-Tab
+   and Enter are buffer-local insert-mode maps that exist only while the mode
+   is on, and turning it off restores the buffer's `textwidth`, `autoindent`,
+   `formatoptions` and `expandtab`.
+   When rolling in a `.fountain` buffer turns the mode on, rolling out turns it
+   off and puts the margins back. `:Platen screenplay off` puts back the margins
+   that were set before the mode came on.
+
+## Known limits
+
+- `.` after an insert that used Tab or Enter does not repeat it faithfully,
+  because those keys edit the buffer from Lua rather than as typed text.
+  Macros (`q`, `@`) do replay them.

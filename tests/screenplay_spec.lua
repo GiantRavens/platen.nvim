@@ -1,0 +1,203 @@
+-- Screenplay mode: real keystrokes over RPC into a child Neovim with the
+-- carriage up, then the buffer, the stops and the print layout are checked.
+--   nvim --headless -u NONE -l tests/screenplay_spec.lua
+local root = vim.fn.getcwd()
+local fails = 0
+local function check(label, ok, detail)
+  if not ok then fails = fails + 1 end
+  io.stdout:write(("%s %s%s\n"):format(ok and "ok  " or "FAIL", label, (not ok and detail) and ("  (" .. detail .. ")") or ""))
+end
+
+local function child(opts)
+  local chan = vim.fn.jobstart({ "nvim", "--embed", "--headless", "-u", "NONE", "--cmd", "set rtp^=" .. root }, { rpc = true })
+  local function lua(code, ...) return vim.rpcrequest(chan, "nvim_exec_lua", code, { ... }) end
+  lua("vim.o.columns, vim.o.lines = 200, 40; vim.cmd.runtime('plugin/platen.lua')")
+  if opts and opts.name then lua("vim.api.nvim_buf_set_name(0, ...)", opts.name) end
+  return chan, lua
+end
+
+-- Type a string a key at a time, as a person would; "<...>" goes as one key.
+local function typer(chan)
+  return function(s)
+    local i = 1
+    while i <= #s do
+      local key = s:sub(i, i)
+      if key == "<" then
+        local j = s:find(">", i, true)
+        key = s:sub(i, j)
+        i = j
+      end
+      vim.rpcrequest(chan, "nvim_input", key)
+      vim.wait(4)
+      i = i + 1
+    end
+    vim.wait(30)
+  end
+end
+
+local function lines(lua) return lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)") end
+local function indent(s) return #s:match("^ *") end
+local function show(t) return "\n" .. table.concat(vim.tbl_map(function(l) return "|" .. l .. "|" end, t), "\n") end
+
+local speech = "They are coming out of the woodwork, everybody we ever put away, "
+  .. "and every one of them wants a piece of us."
+
+-- 1. A whole scene, start to finish.
+do
+  local chan, lua = child()
+  local type = typer(chan)
+  lua("require('platen').enable()")
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  check("screenplay mode sets the screenplay margins", lua("return require('platen')._geometry().TW") == 60)
+  type("i")
+  type("int. kitchen - night<CR>")
+  type("Steel enters, phone to his ear.<CR>")
+  type("<Tab>steel<Tab>starting the engine<CR>")
+  type(speech .. "<CR>")
+  type("<Tab><Tab>cut to:<CR>")
+  type("ext. pool - day<Esc>")
+  local b = lines(lua)
+  local want_head = {
+    "INT. KITCHEN - NIGHT", "", "Steel enters, phone to his ear.", "",
+    string.rep(" ", 22) .. "STEEL", string.rep(" ", 16) .. "(starting the engine)",
+  }
+  local head_ok = true
+  for i, w in ipairs(want_head) do head_ok = head_ok and b[i] == w end
+  check("scene heading flush and uppercase; action; character at 22; parenthetical at 16 and closed", head_ok, show(b))
+
+  local d, words, ok_d = {}, {}, true
+  local i = 7
+  while b[i] and b[i] ~= "" do
+    d[#d + 1] = b[i]
+    ok_d = ok_d and indent(b[i]) == 10 and #b[i] <= 45
+    i = i + 1
+  end
+  for _, l in ipairs(d) do words[#words + 1] = vim.trim(l) end
+  check(("dialogue: %d lines, each at the 10 stop and within column 45"):format(#d), #d >= 3 and ok_d, show(d))
+  check("dialogue: every word kept across the breaks", table.concat(words, " ") == speech, table.concat(words, " "))
+
+  check("blank line after dialogue, then the transition", b[i] == "", show(b))
+  local tr = b[i + 1] or ""
+  check("CUT TO: lands flush right, ending on the right margin (indent 53)",
+    tr == string.rep(" ", 53) .. "CUT TO:", "|" .. tr .. "|")
+  check("transition is followed by a blank line and a scene heading typed uppercase",
+    b[i + 2] == "" and b[i + 3] == "EXT. POOL - DAY", show(b))
+
+  -- Print takes the layout as typed: same stops on paper.
+  local pages = lua("return require('platen').layout()")
+  local rows = pages[1]
+  local found
+  for _, r in ipairs(rows) do if r:match("CUT TO:") then found = r end end
+  check("print layout keeps the transition flush right", found == tr, found)
+  vim.fn.jobstop(chan)
+end
+
+-- 2. Tab on an empty line cycles; Shift-Tab goes back; Enter on empty leaves the element.
+do
+  local chan, lua = child()
+  local type = typer(chan)
+  lua("require('platen').enable()")
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  local el = function() return lua("return require('platen.screenplay').element(0, vim.fn.line('.'))") end
+  type("i")
+  local seen = { el() }
+  for _ = 1, 5 do type("<Tab>"); seen[#seen + 1] = el() end
+  check("Tab cycles action, character, transition, scene, shot, action",
+    table.concat(seen, " ") == "action character transition scene shot action", table.concat(seen, " "))
+  type("<S-Tab>")
+  check("Shift-Tab goes back to shot", el() == "shot", el())
+  type("close on the phone<CR>")
+  local b = lines(lua)
+  check("shot typed uppercase, then a blank line and action", b[1] == "CLOSE ON THE PHONE" and b[2] == "" and el() == "action", show(b))
+
+  type("<Tab>brick<CR>")
+  check("Enter after a character goes to dialogue, no blank line", el() == "dialogue" and #lines(lua) == 4, show(lines(lua)))
+  type("<Tab>")
+  check("Tab on an empty dialogue line makes a parenthetical", el() == "paren"
+    and lines(lua)[4] == string.rep(" ", 16) .. "(", show(lines(lua)))
+  type("<Tab>")
+  check("Tab on an empty parenthetical goes back to dialogue", el() == "dialogue", el())
+  type("<CR>")
+  check("Enter on an empty dialogue line leaves it: a blank line, then an empty action line", el() == "action"
+    and lines(lua)[4] == "" and lines(lua)[5] == "", show(lines(lua)))
+  type("He hangs up.<Esc>")
+  check("action typed as written, a blank line after the speaker (Fountain)",
+    lines(lua)[5] == "He hangs up.", show(lines(lua)))
+  vim.fn.jobstop(chan)
+end
+
+-- 2b. Typeahead: keys sent in one batch (a macro, a fast typist) keep their order.
+do
+  local chan, lua = child()
+  lua("require('platen').enable()")
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  vim.rpcrequest(chan, "nvim_input", "iabc def<Left><Left><Left><CR>XY<Tab>Z<Esc>")
+  vim.wait(80)
+  local b = lines(lua)
+  check("batched keys: Enter mid-line splits, Tab in text inserts, in order",
+    b[1] == "abc " .. "" or b[1] == "abc", show(b))
+  check("batched keys: the rest lands on the new line", b[2] and b[2]:match("^XY%s+Zdef$") ~= nil, show(b))
+  vim.rpcrequest(chan, "nvim_command", "normal! Go")
+  vim.rpcrequest(chan, "nvim_input", "<Esc>qqi<Tab>x<CR><Esc>q")
+  vim.wait(80)
+  local n = #lines(lua)
+  vim.rpcrequest(chan, "nvim_input", "G@q")
+  vim.wait(120)
+  check("a recorded macro replays Tab and Enter", #lines(lua) > n, show(lines(lua)))
+  vim.fn.jobstop(chan)
+end
+
+-- 2c. Clean output: paste is uppercased, no lines of bare spaces, wrapped parenthetical hangs.
+do
+  local chan, lua = child()
+  local type = typer(chan)
+  lua("require('platen').enable()")
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  type("i<Tab>")
+  lua("vim.api.nvim_paste('steel', false, -1)")
+  type("<Esc>")
+  check("pasted character name is uppercased on leaving insert", lines(lua)[1] == string.rep(" ", 22) .. "STEEL",
+    show(lines(lua)))
+  type("A<CR><Esc>")
+  check("Esc on a fresh dialogue line leaves an empty line, not spaces", lines(lua)[2] == "", show(lines(lua)))
+  lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { string.rep(' ', 22) .. 'STEEL' })")
+  type("A<Tab>starting the engine and looking back over his shoulder<CR>Go.<Esc>")
+  local b = lines(lua)
+  local hang = true
+  for i = 3, #b - 1 do hang = hang and #b[i]:match("^ *") == 17 end
+  check("a wrapped parenthetical opens at 16 and hangs at 17 inside the (", b[2]:match("^                %(") ~= nil
+    and #b >= 4 and hang and b[#b - 1]:match("%)$") ~= nil, show(b))
+  vim.fn.jobstop(chan)
+end
+
+-- 3. Mode on and off; a .fountain buffer turns it on when the carriage rolls in.
+do
+  local chan, lua = child()
+  lua("vim.bo.textwidth = 72; vim.bo.formatoptions = 'cq'")
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay off")
+  local st = lua([[return { tw = vim.bo.textwidth, fo = vim.bo.formatoptions,
+    tab = #vim.tbl_filter(function(m) return m.lhs == "<Tab>" end, vim.api.nvim_buf_get_keymap(0, "i")) }]])
+  check("screenplay off restores textwidth and formatoptions and drops the maps",
+    st.tw == 72 and st.fo == "cq" and st.tab == 0, vim.inspect(st))
+  check("screenplay off puts the margins back", lua("return require('platen').config.margins") == "letter")
+
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  vim.rpcrequest(chan, "nvim_command", "edit " .. vim.fn.tempname() .. ".txt")
+  check("a buffer reused by :edit is not left marked as attached",
+    not lua("return require('platen.screenplay').is_attached(0)"))
+  vim.fn.jobstop(chan)
+
+  chan, lua = child({ name = "brick.fountain" })
+  lua("require('platen').enable()")
+  local f = lua("return { sp = require('platen.screenplay').is_attached(0), tw = require('platen')._geometry().TW }")
+  check(".fountain buffer: carriage rolls in with screenplay margins and mode", f.sp and f.tw == 60, vim.inspect(f))
+  vim.rpcrequest(chan, "nvim_command", "Platen off")
+  f = lua("return { sp = require('platen.screenplay').is_attached(0), m = require('platen').config.margins }")
+  check(".fountain buffer: rolling out undoes the margins and the mode it set", not f.sp and f.m == "letter",
+    vim.inspect(f))
+  vim.fn.jobstop(chan)
+end
+
+io.stdout:write(fails == 0 and "ALL PASS\n" or (fails .. " FAILED\n"))
+if fails > 0 then os.exit(1) end
