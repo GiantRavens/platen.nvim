@@ -75,6 +75,21 @@ local function geometry()
   return g
 end
 
+-- Page number, studio screenplay style: "2." from page 2 on, none on page 1,
+-- ending on the right margin, half an inch (3 rows) from the top edge. Only on
+-- the screenplay margins; letter and wide sheets carry no number. It is an
+-- output step: M.pdf adds it to each printed page, and it is never written
+-- into the buffer or the file. `page` is 1-based. Returns the label and the
+-- sheet column where it starts, or nil.
+local NUMBER_ROW = 3
+local function page_number(page)
+  if M.config.margins ~= "screenplay" or page < 2 then
+    return nil
+  end
+  local label = page .. "."
+  return label, M.config.sheet.width - margins().right - #label
+end
+
 -- Line offset (in single-spaced screen rows) of typed row j on its page.
 local function line_of(j, sp)
   return math.floor(j * sp + 1e-9)
@@ -676,12 +691,17 @@ function M.pdf(pages, g)
   add("PAGES") -- placeholder, filled below
   local font = add("<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>")
   local kids = {}
-  for _, rows in ipairs(pages) do
+  for pi, rows in ipairs(pages) do
     local body = { "BT", "/F1 12 Tf", string.format("%g TL", 12 * g.sp), string.format("%.2f %.2f Td", x0, y0) }
     for _, r in ipairs(rows) do
       table.insert(body, pdf_string(r) .. " Tj T*")
     end
     table.insert(body, "ET")
+    local label, label_col = page_number(pi)
+    if label then
+      table.insert(body, string.format("BT /F1 12 Tf %.2f %.2f Td %s Tj ET",
+        label_col * 7.2, 792 - NUMBER_ROW * 12 - 9, pdf_string(label)))
+    end
     local stream = table.concat(body, "\n")
     local content = add(string.format("<< /Length %d >>\nstream\n%s\nendstream", #stream, stream))
     local page = add(string.format(

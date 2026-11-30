@@ -65,6 +65,20 @@ already draws the spaces exactly.
   by two Tabs (16 spaces) becomes a parenthetical. That is the cost of
   decision 1.
 
+## The page
+
+The page meets the studio checklist: Courier 12 (10 characters and 6 lines
+an inch), 1.5" left margin, 1" right and top, and 55 lines a page.
+- **Bottom margin.** It is 5 rows, about 0.83". At 6 lines an inch, a 1"
+  bottom would leave 54 lines, so this gives up a sixth of an inch to keep 55.
+- **Page numbers.** `:PlatenPrint` puts `2.`, `3.`, and so on at the top right
+  of every page from the second. They end on the right margin, half an inch
+  from the top edge. Page 1 has no number. The number is added while the PDF
+  is written. It never goes into the buffer or the file, and the screen shows
+  the page in the machine readout, as before.
+- **Page breaks** still fall wherever line 55 lands. Keeping a character name
+  with its speech, and adding (MORE) and (CONT'D), is planned.
+
 ## Enter: end the element and go to the next
 
 | From          | Enter goes to | Blank line before the next? |

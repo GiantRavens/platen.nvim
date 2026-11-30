@@ -29,7 +29,10 @@ COMMANDS                                         *platen-commands*
 
 :PlatenPrint [file]                              *:PlatenPrint*
     Write letter-size PDF pages (default: the buffer name with `.pdf`).
-    With ! the PDF is opened afterwards.
+    With ! the PDF is opened afterwards. On the `screenplay` margins each
+    page from the second carries its number, `2.`, top right: ending on the
+    right margin, half an inch from the top edge, as studio scripts do. The
+    number exists only in the PDF, never in the buffer or the file.
 
 :checkhealth platen                              *platen-health*
     Neovim version, margin and spacing settings, and whether the screen is
@@ -44,6 +47,10 @@ Pica: 10 characters per inch, 6 lines per inch. US letter (8.5 x 11 in) is
     letter       1", 1", 1", 1"           65 x 54
     screenplay   1.5", 1", 1", ~0.8"      60 x 55
     wide         0.6", 0.6", 0.5", 0.5"   73 x 60
+
+The screenplay bottom margin is 5 rows (about 0.83"), not 1": at 6 lines an
+inch a 1" bottom leaves 54 lines, and studio format counts about 55. The page
+number sits in the top margin, so it costs no line.
 
 Margins and spacing can change mid-document; the page rewraps. They apply to
 the whole document, as a print setting.

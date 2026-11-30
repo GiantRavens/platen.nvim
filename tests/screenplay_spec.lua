@@ -274,6 +274,55 @@ do
   vim.fn.jobstop(chan)
 end
 
+-- 2f. Page numbers, studio style, in the printed PDF only: none on page 1,
+-- "2." from page 2, ending on the right margin (column 75 = 540pt) half an
+-- inch down (baseline 747pt).
+do
+  local function streams(pdf) -- content streams, in page order
+    local out = {}
+    for body in pdf:gmatch("stream\n(.-)\nendstream") do out[#out + 1] = body end
+    return out
+  end
+  local function numbers(stream) -- every page-number text block in a stream
+    local out = {}
+    for x, y, label in stream:gmatch("BT /F1 12 Tf ([%d%.]+) ([%d%.]+) Td %(([^)]*)%) Tj ET") do
+      out[#out + 1] = { x = tonumber(x), y = tonumber(y), label = label }
+    end
+    return out
+  end
+  local chan, lua = child()
+  lua("local t = {} for i = 1, 120 do t[i] = 'line ' .. i end vim.api.nvim_buf_set_lines(0, 0, -1, false, t)")
+  vim.rpcrequest(chan, "nvim_command", "Platen margins screenplay")
+  local path = vim.fn.tempname() .. ".pdf"
+  lua("require('platen').print(...)", path)
+  local f = assert(io.open(path, "rb")); local pdf = f:read("a"); f:close()
+  local s = streams(pdf)
+  check(("screenplay print: 120 rows make 3 pages of 55 (%d)"):format(#s), #s == 3)
+  local n1, n2, n3 = numbers(s[1] or ""), numbers(s[2] or ""), numbers(s[3] or "")
+  check("page 1: no page number", #n1 == 0, vim.inspect(n1))
+  local two = n2[1] or {}
+  check("page 2: '2.' ending on the right margin (540pt), baseline 0.5in down (747pt)",
+    #n2 == 1 and two.label == "2." and math.abs(two.x + 2 * 7.2 - 540) < 0.01 and math.abs(two.y - 747) < 0.01,
+    vim.inspect(n2))
+  check("page 3: '3.' in the same place", #n3 == 1 and n3[1].label == "3."
+    and math.abs(n3[1].x + 2 * 7.2 - 540) < 0.01 and math.abs(n3[1].y - 747) < 0.01, vim.inspect(n3))
+  check("the first typed row stays below the number (row 6, baseline 711pt)",
+    (s[2] or ""):find("108.00 711.00 Td", 1, true) ~= nil)
+
+  vim.rpcrequest(chan, "nvim_command", "Platen margins letter")
+  lua("require('platen').print(...)", path)
+  f = assert(io.open(path, "rb")); pdf = f:read("a"); f:close()
+  local any = 0
+  for _, st in ipairs(streams(pdf)) do any = any + #numbers(st) end
+  check("letter margins: no page numbers", any == 0 and #streams(pdf) >= 3, tostring(any))
+  os.remove(path)
+
+  -- An output step only: the buffer holds what was typed, nothing more.
+  check("the buffer carries no page numbers", lua("return #vim.tbl_filter(function(l) return l:match('^%s*%d+%.$') end, "
+    .. "vim.api.nvim_buf_get_lines(0, 0, -1, false))") == 0)
+  vim.fn.jobstop(chan)
+end
+
 -- 3. Mode on and off; a .fountain buffer turns it on when the carriage rolls in.
 do
   local chan, lua = child()
