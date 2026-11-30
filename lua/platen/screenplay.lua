@@ -97,23 +97,134 @@ function M.element(buf, l)
   return chosen(buf, l) or "action"
 end
 
-local function feed(keys)
-  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), "ni", false) -- "i": before any keys still queued
-end
-
-local function set_line(buf, l, text)
-  vim.api.nvim_buf_set_lines(buf, l - 1, l, false, { text })
-end
-
--- Put the cursor at the end of line l (insert mode: past the last character).
-local function to_end(l)
-  local text = vim.api.nvim_get_current_line()
-  vim.api.nvim_win_set_cursor(0, { l, #text })
-end
+-- Tab and Enter are expr maps: they answer with the keys a typist would have
+-- pressed (<CR>, 0<C-d> to clear the indent, spaces to the stop, <C-t> to move
+-- a line right). The insert is then ordinary typed text, so ".", macros and
+-- typeahead replay it exactly. Nothing here edits the buffer directly.
 
 local function blank_of(el)
   local s = string.rep(" ", EL[el].indent)
   return el == "paren" and (s .. "(") or s
+end
+
+-- Keys that turn the current, empty line into an empty `el` line.
+local function become(line, el)
+  local k = line:match("%(%s*$") and "<BS>" or ""
+  return k .. "0<C-d>" .. blank_of(el)
+end
+
+-- Keys that open the next element below: a line, a blank line if wanted.
+local function open(el, gap)
+  return "<CR>" .. (gap and "<CR>" or "") .. "0<C-d>" .. blank_of(el)
+end
+
+-- Element picked for the line the cursor is about to land on (Enter after a
+-- transition opens a scene heading). Applied by the first key typed there.
+local pending = {} -- buf -> element
+
+-- Keys that finish the current line as `el`: closing paren, flush-right
+-- transition (shiftwidth is 1 in screenplay mode, so <C-t> is one column).
+local function finish(buf, line, el)
+  local text = vim.trim(line)
+  local k = ""
+  if el == "paren" and text ~= "" and not text:match("%)$") then
+    k = ")"
+    text = text .. ")"
+  end
+  if el == "transition" then
+    local have = #line:match("^ *")
+    local want = math.max(40, TW - vim.fn.strdisplaywidth(text))
+    k = k .. string.rep(want > have and "<C-t>" or "<C-d>", math.abs(want - have))
+  end
+  if EL[el].upper and text ~= text:upper() then
+    -- pasted text (typed text is uppercased as it goes); not part of "."
+    local l = vim.api.nvim_win_get_cursor(0)[1]
+    vim.schedule(function()
+      local cur = vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1]
+      if cur and vim.trim(cur):upper() == text:upper() then
+        vim.api.nvim_buf_set_lines(buf, l - 1, l, false, { cur:upper() })
+      end
+    end)
+  end
+  return k
+end
+
+local function empty(line, el)
+  local t = vim.trim(line)
+  return t == "" or (el == "paren" and t == "(")
+end
+
+local function at_end(line, col)
+  return col >= #rstrip(line)
+end
+
+function M.enter()
+  if vim.fn.pumvisible() == 1 then
+    return "<C-y>"
+  end
+  local buf = vim.api.nvim_get_current_buf()
+  local l, c = unpack(vim.api.nvim_win_get_cursor(0))
+  local line = vim.api.nvim_get_current_line()
+  local el = M.element(buf, l)
+  if empty(line, el) then
+    if el == "action" then
+      return "<CR>"
+    end
+    -- out of the element, onto an empty action line; Fountain wants a blank
+    -- line between a speech and the action after it
+    choose(buf, l, "action")
+    local above = l > 1 and vim.api.nvim_buf_get_lines(buf, l - 2, l - 1, false)[1] or ""
+    return become(line, "action") .. (vim.trim(above) ~= "" and "<CR>0<C-d>" or "")
+  end
+  if not at_end(line, c) then
+    return "<CR>" -- mid-line: split as usual
+  end
+  local nxt, gap = unpack(NEXT[el])
+  pending[buf] = nxt
+  return finish(buf, line, el) .. open(nxt, gap)
+end
+
+function M.tab(dir)
+  if vim.fn.pumvisible() == 1 then
+    return dir > 0 and "<C-n>" or "<C-p>"
+  end
+  local buf = vim.api.nvim_get_current_buf()
+  local l, c = unpack(vim.api.nvim_win_get_cursor(0))
+  local line = vim.api.nvim_get_current_line()
+  local el = M.element(buf, l)
+  if empty(line, el) then
+    local nxt
+    if el == "dialogue" then
+      nxt = "paren"
+    elseif el == "paren" then
+      nxt = "dialogue"
+    else
+      local i = 1
+      for k, e in ipairs(CYCLE) do
+        if e == el then
+          i = k
+        end
+      end
+      nxt = CYCLE[(i - 1 + dir) % #CYCLE + 1]
+    end
+    choose(buf, l, nxt)
+    return become(line, nxt)
+  end
+  if dir > 0 and el == "character" and at_end(line, c) then
+    return finish(buf, line, el) .. open("paren", false) -- STEEL<Tab> -> (
+  end
+  return dir > 0 and "<Tab>" or "<S-Tab>"
+end
+
+-- Indent of a line Vim opens by itself (auto-wrap, o, a split): the line
+-- above's, except inside an open parenthetical, which hangs one column in.
+function M.indent(lnum)
+  local prev = vim.fn.getline(lnum - 1)
+  local pi = #prev:match("^ *")
+  if (pi == 16 or pi == 17) and vim.trim(prev) ~= "" and not rstrip(prev):match("%)$") then
+    return 17
+  end
+  return vim.trim(prev) == "" and 0 or pi
 end
 
 -- textwidth follows the element under the cursor
@@ -125,112 +236,12 @@ local function sync(buf)
   end
 end
 
--- Finish line l as element el: case, closing paren, flush-right transition.
-local function finish(buf, l, el)
-  local line = vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1]
-  local text = vim.trim(line)
-  if EL[el].upper then
-    text = text:upper()
-  end
-  if el == "paren" and text ~= "" and not text:match("%)$") then
-    text = text .. ")"
-  end
-  local indent = EL[el].indent
-  if el == "transition" then
-    indent = math.max(40, TW - vim.fn.strdisplaywidth(text))
-  elseif el == "action" or el == "scene" or el == "shot" or el == "dialogue" or el == "paren" then
-    indent = #line:match("^ *") -- keep what the writer typed (wrapped dialogue keeps its stop)
-  end
-  set_line(buf, l, string.rep(" ", indent) .. text)
-end
-
-local function empty(line, el)
-  local t = vim.trim(line)
-  return t == "" or (el == "paren" and t == "(")
-end
-
-function M.enter()
-  if vim.fn.pumvisible() == 1 then
-    return feed("<C-y>")
-  end
-  local buf = vim.api.nvim_get_current_buf()
-  local l, c = unpack(vim.api.nvim_win_get_cursor(0))
-  local line = vim.api.nvim_get_current_line()
-  local el = M.element(buf, l)
-  if empty(line, el) then
-    if el ~= "action" then -- out of the element, onto an empty action line
-      set_line(buf, l, "")
-      local above = l > 1 and vim.api.nvim_buf_get_lines(buf, l - 2, l - 1, false)[1] or ""
-      if vim.trim(above) ~= "" then -- Fountain: action after a speech needs a blank line
-        vim.api.nvim_buf_set_lines(buf, l, l, false, { "" })
-        l = l + 1
-      end
-      choose(buf, l, "action")
-      to_end(l)
-      return sync(buf)
-    end
-    return feed("<CR>")
-  end
-  if c < #rstrip(line) then
-    return feed("<CR>") -- mid-line: split as usual
-  end
-  finish(buf, l, el)
-  local nxt, gap = unpack(NEXT[el])
-  local new = gap and { "", blank_of(nxt) } or { blank_of(nxt) }
-  vim.api.nvim_buf_set_lines(buf, l, l, false, new)
-  local nl = l + #new
-  choose(buf, nl, nxt)
-  to_end(nl)
-  sync(buf)
-end
-
-local function cycle(dir)
-  local buf = vim.api.nvim_get_current_buf()
-  local l = vim.api.nvim_win_get_cursor(0)[1]
-  local el = M.element(buf, l)
-  local nxt
-  if el == "dialogue" then
-    nxt = "paren"
-  elseif el == "paren" then
-    nxt = "dialogue"
-  else
-    local i = 1
-    for k, e in ipairs(CYCLE) do
-      if e == el then
-        i = k
-      end
-    end
-    nxt = CYCLE[(i - 1 + dir) % #CYCLE + 1]
-  end
-  set_line(buf, l, blank_of(nxt))
-  choose(buf, l, nxt)
-  to_end(l)
-  sync(buf)
-end
-
-function M.tab(dir)
-  if vim.fn.pumvisible() == 1 then
-    return feed(dir > 0 and "<C-n>" or "<C-p>")
-  end
-  local buf = vim.api.nvim_get_current_buf()
-  local l, c = unpack(vim.api.nvim_win_get_cursor(0))
-  local line = vim.api.nvim_get_current_line()
-  local el = M.element(buf, l)
-  if empty(line, el) then
-    return cycle(dir)
-  end
-  if dir > 0 and el == "character" and c >= #rstrip(line) then
-    finish(buf, l, el) -- STEEL<Tab> -> (
-    vim.api.nvim_buf_set_lines(buf, l, l, false, { blank_of("paren") })
-    to_end(l + 1)
-    return sync(buf)
-  end
-  feed(dir > 0 and "<Tab>" or "<S-Tab>")
-end
-
 function M.is_attached(buf)
   return attached[bufnr(buf)] ~= nil
 end
+
+local SAVED = { "textwidth", "autoindent", "formatoptions", "expandtab", "shiftwidth", "softtabstop",
+  "smartindent", "cindent", "indentexpr", "indentkeys" }
 
 function M.attach(buf)
   buf = bufnr(buf)
@@ -238,17 +249,26 @@ function M.attach(buf)
     return
   end
   local bo = vim.bo[buf]
-  attached[buf] = { textwidth = bo.textwidth, autoindent = bo.autoindent, formatoptions = bo.formatoptions,
-    expandtab = bo.expandtab }
+  local saved = {}
+  for _, o in ipairs(SAVED) do
+    saved[o] = bo[o]
+  end
+  attached[buf] = saved
   bo.autoindent = true
   bo.expandtab = true
-  bo.formatoptions = "tq" -- auto-wrap at textwidth; no 'l', so long lines wrap too
+  bo.shiftwidth = 1 -- <C-t>/<C-d> move one column: how Enter places a transition
+  bo.softtabstop = 0
+  bo.smartindent = false
+  bo.cindent = false
+  bo.indentexpr = "v:lua.require'platen.screenplay'.indent(v:lnum)"
+  bo.indentkeys = "o,O"
+  bo.formatoptions = "t" -- auto-wrap at textwidth; no 'l', so long lines wrap too
   local map = function(lhs, fn, desc)
-    vim.keymap.set("i", lhs, fn, { buffer = buf, desc = "platen screenplay: " .. desc })
+    vim.keymap.set("i", lhs, fn, { buffer = buf, expr = true, desc = "platen screenplay: " .. desc })
   end
   map("<CR>", M.enter, "end the element, go to the next")
-  map("<Tab>", function() M.tab(1) end, "next element / parenthetical")
-  map("<S-Tab>", function() M.tab(-1) end, "previous element")
+  map("<Tab>", function() return M.tab(1) end, "next element / parenthetical")
+  map("<S-Tab>", function() return M.tab(-1) end, "previous element")
   local group = vim.api.nvim_create_augroup("platen.screenplay." .. buf, { clear = true })
   vim.api.nvim_create_autocmd({ "InsertEnter", "CursorMovedI" }, {
     group = group, buffer = buf, callback = function() sync(buf) end,
@@ -257,6 +277,13 @@ function M.attach(buf)
     group = group, buffer = buf,
     callback = function()
       local l = vim.api.nvim_win_get_cursor(0)[1]
+      if pending[buf] then -- first key on the line Enter opened
+        if vim.trim(vim.api.nvim_get_current_line()) == "" then
+          choose(buf, l, pending[buf])
+        end
+        pending[buf] = nil
+      end
+      sync(buf) -- also during "." replay, where CursorMovedI does not run
       local el = M.element(buf, l)
       if EL[el].upper then
         vim.v.char = vim.v.char:upper()
@@ -271,36 +298,21 @@ function M.attach(buf)
   })
   vim.api.nvim_create_autocmd("InsertLeave", {
     group = group, buffer = buf, callback = function()
+      pending[buf] = nil
       local l = vim.api.nvim_win_get_cursor(0)[1]
       local el = M.element(buf, l)
       local line = vim.api.nvim_get_current_line()
       if line ~= "" and vim.trim(line) == "" then
-        set_line(buf, l, "") -- a line of spaces is not blank to Fountain
+        vim.api.nvim_buf_set_lines(buf, l - 1, l, false, { "" }) -- a line of spaces is not blank to Fountain
       elseif EL[el].upper and line ~= line:upper() then
-        set_line(buf, l, line:upper()) -- pasted text skips InsertCharPre
-      end
-    end,
-  })
-  -- A wrapped parenthetical hangs one column in, inside its "(".
-  vim.api.nvim_create_autocmd("TextChangedI", {
-    group = group, buffer = buf, callback = function()
-      local l, c = unpack(vim.api.nvim_win_get_cursor(0))
-      if l < 2 then
-        return
-      end
-      local prev, line = unpack(vim.api.nvim_buf_get_lines(buf, l - 2, l, false))
-      if #line:match("^ *") == 16 and line:sub(17, 17) ~= "(" and vim.trim(line) ~= ""
-        and #prev:match("^ *") >= 16 and #prev:match("^ *") <= 17 and prev:find("(", 1, true)
-        and not prev:find(")", 1, true) then
-        set_line(buf, l, " " .. line)
-        vim.api.nvim_win_set_cursor(0, { l, c + 1 })
+        vim.api.nvim_buf_set_lines(buf, l - 1, l, false, { line:upper() }) -- pasted text skips InsertCharPre
       end
     end,
   })
   -- A buffer unloaded or reused by :edit loses its maps and options: forget it.
   vim.api.nvim_create_autocmd({ "BufUnload", "BufDelete", "BufWipeout" }, {
     group = group, buffer = buf, callback = function()
-      attached[buf], picks[buf] = nil, nil
+      attached[buf], picks[buf], pending[buf] = nil, nil, nil
       pcall(vim.api.nvim_del_augroup_by_id, group)
     end,
   })
@@ -313,8 +325,7 @@ function M.detach(buf)
   if not saved then
     return
   end
-  attached[buf] = nil
-  picks[buf] = nil
+  attached[buf], picks[buf], pending[buf] = nil, nil, nil
   if vim.api.nvim_buf_is_valid(buf) then
     vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   end
@@ -323,9 +334,9 @@ function M.detach(buf)
     pcall(vim.keymap.del, "i", lhs, { buffer = buf })
   end
   if vim.api.nvim_buf_is_valid(buf) then
-    local bo = vim.bo[buf]
-    bo.textwidth, bo.autoindent, bo.formatoptions, bo.expandtab =
-      saved.textwidth, saved.autoindent, saved.formatoptions, saved.expandtab
+    for _, o in ipairs(SAVED) do
+      vim.bo[buf][o] = saved[o]
+    end
   end
 end
 

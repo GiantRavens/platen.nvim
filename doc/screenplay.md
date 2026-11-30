@@ -144,14 +144,16 @@ rolls in: `:Platen` sets the screenplay margins. On any other buffer,
    already wraps at the margin, and leaving it soft keeps it easy to edit.
 3. **The keys are mapped only in screenplay mode** (2026-11-29). Tab, Shift-Tab
    and Enter are buffer-local insert-mode maps that exist only while the mode
-   is on, and turning it off restores the buffer's `textwidth`, `autoindent`,
-   `formatoptions` and `expandtab`.
-   When rolling in a `.fountain` buffer turns the mode on, rolling out turns it
-   off and puts the margins back. `:Platen screenplay off` puts back the margins
-   that were set before the mode came on.
-
-## Known limits
-
-- `.` after an insert that used Tab or Enter does not repeat it faithfully,
-  because those keys edit the buffer from Lua rather than as typed text.
-  Macros (`q`, `@`) do replay them.
+   is on. The mode also sets `textwidth`, `autoindent`, `formatoptions`,
+   `expandtab`, `shiftwidth` (1), `softtabstop` (0) and `indentexpr`, and
+   turning it off puts every one back. When rolling in a `.fountain` buffer
+   turns the mode on, rolling out turns it off and puts the margins back.
+   `:Platen screenplay off` puts back the margins that were set before the
+   mode came on.
+4. **Tab and Enter answer with keys, not edits** (2026-11-30). They are `expr`
+   maps that return what a typist would press: `<CR>`, `0<C-d>` to clear the
+   indent, spaces to the stop, `<C-t>` (one column, with `shiftwidth` 1) to
+   move a transition flush right. The insert is then plain typed text, so `.`,
+   macros and fast typing replay it exactly. A wrapped parenthetical's hang
+   comes from `indentexpr` for the same reason. The first version edited the
+   buffer from Lua, and `.` replayed garbage.

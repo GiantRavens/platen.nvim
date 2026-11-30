@@ -147,6 +147,47 @@ do
   vim.fn.jobstop(chan)
 end
 
+-- 2d. Dot-repeat: "." replays an insert that used Tab and Enter, exactly.
+do
+  local chan, lua = child()
+  local type = typer(chan)
+  lua("require('platen').enable()")
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  type("i<Tab>steel<CR>Hi.<Esc>")
+  local once = lines(lua)
+  lua("vim.api.nvim_buf_set_lines(0, -1, -1, false, { '' })")
+  type("G.")
+  local b = lines(lua)
+  check("speech typed once: character at 22, dialogue at 10",
+    once[1] == string.rep(" ", 22) .. "STEEL" and once[2] == string.rep(" ", 10) .. "Hi.", show(once))
+  check("'.' on a new line types the same character and dialogue again",
+    b[3] == once[1] and b[4] == once[2] and #b == 4, show(b))
+
+  lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { '' })")
+  type("i<Tab><Tab>cut to:<CR>ext. pool - day<Esc>")
+  once = lines(lua)
+  lua("vim.api.nvim_buf_set_lines(0, -1, -1, false, { '' })")
+  type("G.")
+  b = lines(lua)
+  local tr = string.rep(" ", 53) .. "CUT TO:"
+  check("transition typed once: flush right, blank, scene heading",
+    once[1] == tr and once[2] == "" and once[3] == "EXT. POOL - DAY", show(once))
+  check("'.' replays the transition flush right and the scene heading uppercase",
+    b[4] == tr and b[5] == "" and b[6] == "EXT. POOL - DAY" and #b == 6, show(b))
+
+  lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { string.rep(' ', 22) .. 'STEEL' })")
+  type("A<CR>They are coming out of the woodwork, everybody we ever put away.<Esc>")
+  once = lines(lua)
+  lua("vim.api.nvim_buf_set_lines(0, -1, -1, false, { '', string.rep(' ', 22) .. 'BRICK' })")
+  type("G.")
+  b = lines(lua)
+  local same = #b == 2 * #once + 1
+  for i = 2, #once do same = same and b[#once + 2 + i - 1] == once[i] end
+  check(("'.' rewraps replayed dialogue at 45 like the first time (%d lines)"):format(#once - 1),
+    #once >= 3 and same, show(b))
+  vim.fn.jobstop(chan)
+end
+
 -- 2c. Clean output: paste is uppercased, no lines of bare spaces, wrapped parenthetical hangs.
 do
   local chan, lua = child()
@@ -173,13 +214,13 @@ end
 -- 3. Mode on and off; a .fountain buffer turns it on when the carriage rolls in.
 do
   local chan, lua = child()
-  lua("vim.bo.textwidth = 72; vim.bo.formatoptions = 'cq'")
+  lua("vim.bo.textwidth = 72; vim.bo.formatoptions = 'cq'; vim.bo.shiftwidth = 4; vim.bo.indentexpr = 'nvim_treesitter#indent()'")
   vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
   vim.rpcrequest(chan, "nvim_command", "Platen screenplay off")
-  local st = lua([[return { tw = vim.bo.textwidth, fo = vim.bo.formatoptions,
+  local st = lua([[return { tw = vim.bo.textwidth, fo = vim.bo.formatoptions, sw = vim.bo.shiftwidth, ie = vim.bo.indentexpr,
     tab = #vim.tbl_filter(function(m) return m.lhs == "<Tab>" end, vim.api.nvim_buf_get_keymap(0, "i")) }]])
-  check("screenplay off restores textwidth and formatoptions and drops the maps",
-    st.tw == 72 and st.fo == "cq" and st.tab == 0, vim.inspect(st))
+  check("screenplay off restores textwidth, formatoptions, shiftwidth, indentexpr and drops the maps",
+    st.tw == 72 and st.fo == "cq" and st.sw == 4 and st.ie == "nvim_treesitter#indent()" and st.tab == 0, vim.inspect(st))
   check("screenplay off puts the margins back", lua("return require('platen').config.margins") == "letter")
 
   vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
