@@ -244,6 +244,134 @@ local function sync(buf)
   end
 end
 
+-- ------------------------------------------------------------ page breaks
+-- Print only: the buffer stays as typed. Rows arrive with what each one is
+-- (meta[i] = { el = element, line = buffer line }); pages leave with studio
+-- breaks:
+--   - a character name (and any parenthetical under it) never ends a page
+--     without its dialogue: the speech moves to the next page;
+--   - a scene heading never ends a page without its first action line;
+--   - dialogue that crosses a page ends with (MORE) at the character stop and
+--     resumes under NAME (CONT'D), preferring a break after a full sentence.
+-- A page after the first never opens on a blank row.
+local MORE = string.rep(" ", EL.character.indent) .. "(MORE)"
+
+local function first_row_of_line(meta, i)
+  while i > 1 and meta[i - 1].line == meta[i].line do
+    i = i - 1
+  end
+  return i
+end
+
+local function speeches(rows, meta)
+  -- speech[i] = first row of the character line whose speech row i is in
+  -- (a long name can wrap onto two rows: both belong to it)
+  local speech, cur = {}, nil
+  for i, r in ipairs(rows) do
+    if vim.trim(r) == "" then
+      cur = nil
+    elseif meta[i].el == "character" then
+      cur = first_row_of_line(meta, i)
+      speech[i] = cur
+    elseif cur and (meta[i].el == "dialogue" or meta[i].el == "paren") then
+      speech[i] = cur
+    else
+      cur = nil
+    end
+  end
+  return speech
+end
+
+local function sentence_end(r)
+  return rstrip(r):match("[%.!?][\"')]*$") ~= nil or rstrip(r):match("%-%-$") ~= nil
+end
+
+-- NAME (CONT'D) for the speech whose name starts at row sp: every row of the
+-- name, any extension kept, an existing (CONT'D) in any case not doubled.
+local function contd(rows, meta, sp)
+  local parts, k = {}, sp
+  while rows[k] and meta[k].line == meta[sp].line do
+    parts[#parts + 1] = vim.trim(rows[k])
+    k = k + 1
+  end
+  local name = table.concat(parts, " "):gsub("%s*%([Cc][Oo][Nn][Tt]'[Dd]%)$", "")
+  return string.rep(" ", EL.character.indent) .. name .. " (CONT'D)"
+end
+
+function M.paginate(rows, meta, rpp)
+  local speech = speeches(rows, meta)
+  local pages, i, carry = {}, 1, nil
+  while i <= #rows do
+    local page = {}
+    if carry then
+      page[1], carry = carry, nil
+    elseif #pages > 0 then
+      while i <= #rows and vim.trim(rows[i]) == "" do
+        i = i + 1
+      end
+      if i > #rows then
+        break
+      end
+    end
+    local b = math.min(#rows + 1, i + rpp - #page) -- rows i .. b-1 fit
+    local more = false
+    -- Each move takes the break strictly earlier and never to row i or before,
+    -- so this settles in at most a page's worth of steps.
+    while b <= #rows and b > i + 1 do
+      local p = b - 1 -- last row with text on the page
+      while p >= i and vim.trim(rows[p]) == "" do
+        p = p - 1
+      end
+      if p < i then
+        break
+      end
+      local sp = speech[p]
+      local nb -- the earlier break a rule asks for, if any
+      if meta[p].el == "scene" then
+        nb = first_row_of_line(meta, p) -- a heading never ends a page
+      elseif sp and p == b - 1 and speech[b] == sp then
+        -- the speech crosses the page: (MORE) needs a row, and must follow
+        -- dialogue of this speech; prefer the end of a sentence
+        local k, plain = nil, nil
+        for j = b - 1, i + 1, -1 do
+          if speech[j - 1] == sp and meta[j - 1].el == "dialogue" then
+            plain = plain or j
+            if sentence_end(rows[j - 1]) then
+              k = j
+              break
+            end
+          end
+        end
+        k = k or plain
+        if k then
+          b, more = k, true
+          carry = contd(rows, meta, sp)
+          break
+        end
+        nb = sp -- no dialogue of it fits here: the whole speech goes over
+      elseif sp and (meta[p].el == "character" or meta[p].el == "paren") then
+        nb = sp -- a name or parenthetical never ends a page without its dialogue
+      end
+      if not nb or nb <= i or nb >= b then
+        break
+      end
+      b = nb
+    end
+    for k = i, b - 1 do
+      page[#page + 1] = rows[k]
+    end
+    if more then
+      page[#page + 1] = MORE
+    end
+    pages[#pages + 1] = page
+    i = b
+  end
+  if #pages == 0 then
+    pages[1] = {}
+  end
+  return pages
+end
+
 function M.is_attached(buf)
   return attached[bufnr(buf)] ~= nil
 end

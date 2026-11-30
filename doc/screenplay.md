@@ -76,8 +76,19 @@ an inch), 1.5" left margin, 1" right and top, and 55 lines a page.
   from the top edge. Page 1 has no number. The number is added while the PDF
   is written. It never goes into the buffer or the file, and the screen shows
   the page in the machine readout, as before.
-- **Page breaks** still fall wherever line 55 lands. Keeping a character name
-  with its speech, and adding (MORE) and (CONT'D), is planned.
+- **Page breaks.** `:PlatenPrint` breaks pages the studio way:
+  - A character name, or a name with a parenthetical under it, never ends a
+    page without its dialogue. The speech moves to the next page.
+  - A scene heading never ends a page without its first action line.
+  - Dialogue that crosses a page ends with `(MORE)` at the character stop.
+    The next page resumes with `NAME (CONT'D)` (keeping any extension, as in
+    `BRICK (V.O.) (CONT'D)`) and then the rest of the speech. The break goes
+    after a full sentence when one is on the page, and never right after a
+    parenthetical.
+  - A page after the first never starts on a blank line.
+
+  Like the page numbers, this happens only in the PDF. The buffer and the file
+  stay exactly as typed, and the on-screen sheet still turns at line 55.
 
 ## Enter: end the element and go to the next
 
@@ -175,3 +186,9 @@ rolls in: `:Platen` sets the screenplay margins. On any other buffer,
    macros and fast typing replay it exactly. A wrapped parenthetical's hang
    comes from `indentexpr` for the same reason. The first version edited the
    buffer from Lua, and `.` replayed garbage.
+5. **Page numbers and page breaks are print steps** (2026-11-30, the captain:
+   "we can make page numbering a post output step"). `:PlatenPrint` adds the
+   numbers, (MORE) and (CONT'D), and moves the breaks. None of that is
+   written into the buffer or the `.fountain` file, which Fountain tools
+   paginate for themselves. `(MORE)` sits at the character stop (3.7"), which
+   is where Final Draft and the Hollywood Standard put it.

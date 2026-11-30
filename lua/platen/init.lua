@@ -635,14 +635,23 @@ function M.layout(buf)
     relative = "editor", row = 0, col = 0, width = g.TW, height = 10, hide = true, style = "minimal",
   })
   wrap_options(win)
-  local rows = {}
+  local rows, meta = {}, {}
+  local screenplay = M.config.margins == "screenplay"
+  local sp = screenplay and require("platen.screenplay")
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   vim.api.nvim_win_call(win, function()
     for l, text in ipairs(lines) do
-      vim.list_extend(rows, line_rows(win, l, text))
+      local el = sp and sp.element(buf, l)
+      for _, r in ipairs(line_rows(win, l, text)) do
+        rows[#rows + 1] = r
+        meta[#rows] = { el = el, line = l }
+      end
     end
   end)
   vim.api.nvim_win_close(win, true)
+  if screenplay then -- studio page breaks (doc/screenplay.md); the buffer is untouched
+    return sp.paginate(rows, meta, g.RPP), g
+  end
   local pages = {}
   for i, r in ipairs(rows) do
     local p = math.floor((i - 1) / g.RPP) + 1

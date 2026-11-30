@@ -32,7 +32,10 @@ COMMANDS                                         *platen-commands*
     With ! the PDF is opened afterwards. On the `screenplay` margins each
     page from the second carries its number, `2.`, top right: ending on the
     right margin, half an inch from the top edge, as studio scripts do. The
-    number exists only in the PDF, never in the buffer or the file.
+    number exists only in the PDF, never in the buffer or the file. The
+    breaks follow studio rules there too: a character name or scene heading
+    never ends a page alone, and dialogue that crosses a page ends with
+    (MORE) and resumes under NAME (CONT'D).
 
 :checkhealth platen                              *platen-health*
     Neovim version, margin and spacing settings, and whether the screen is
