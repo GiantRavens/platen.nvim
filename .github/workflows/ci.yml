@@ -10,8 +10,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         nvim: [v0.10.4, stable, nightly]
+        # One hosted Mac job: GitHub's macOS runners are short, and a job they
+        # never start is cancelled, which fails the run. macOS is tested on
+        # every push by the clean-Mac gate (ci/README.md).
+        include:
+          - os: macos-latest
+            nvim: stable
     steps:
       - uses: actions/checkout@v4
       - uses: rhysd/action-setup-vim@v1

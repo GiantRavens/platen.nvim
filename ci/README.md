@@ -59,8 +59,9 @@ skipped and how to make it run, and lets the push go ahead; set
 ## On GitHub
 
 GitHub Actions (`.github/workflows/ci.yml`) runs `ci/test.sh`, both tiers, on
-Linux and macOS with Neovim 0.10.4 (the oldest the README promises), stable
-and nightly. It installs screenplain, and there a missing parser is a failure,
+Linux with Neovim 0.10.4 (the oldest the README promises), stable and
+nightly, and on macOS with stable. There is one Mac job because GitHub's
+macOS runners are often short, and a job they never start fails the run. It installs screenplain, and there a missing parser is a failure,
 not UNV. A separate job runs luacheck. A nightly failure is reported but does
 not fail the run. The hosted runners cannot start a virtual Mac, so the
 clean-Mac test runs only in the pre-push hook.
