@@ -371,5 +371,61 @@ do
   vim.fn.jobstop(chan)
 end
 
+-- 5. A "." replay that moves from one element to another wraps each at its
+-- own edge. (Neovim 0.13 does not run InsertCharPre during a replay, and the
+-- edge used to be set from there; it is 'formatexpr' now.)
+do
+  local scene = { string.rep(" ", 22) .. "STEEL", string.rep(" ", 10) .. "Hi.", "", string.rep(" ", 22) .. "BRICK",
+    string.rep(" ", 10) .. "Yo." }
+  local function replayed(keys, name)
+    local chan, lua = child(name and { name = name })
+    local type = typer(chan)
+    lua("require('platen').enable()")
+    if not name then vim.rpcrequest(chan, "nvim_command", "Platen screenplay on") end
+    lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)", scene)
+    type(keys .. "<Esc>")
+    local once = lines(lua)
+    type("G.")
+    local b = lines(lua)
+    vim.fn.jobstop(chan)
+    local first, second = {}, {}
+    for i = 3, #once - 3 do first[#first + 1] = once[i] end -- what the keys added under "Hi."
+    for i = #once + 1, #b do second[#second + 1] = b[i] end -- what "." added under "Yo."
+    return first, second, b
+  end
+
+  local action = "Steel walks to the window and looks out over the city for a long moment before he speaks."
+  local first, second, b = replayed("ggjA<CR>" .. action)
+  check("'.' from dialogue into action: the action stays one line", vim.deep_equal(first, { "", action })
+    and vim.deep_equal(second, first), show(b))
+
+  first, second, b = replayed("ggjo<Tab>quietly, almost to himself, as if nobody else were in the room<CR>Fine.", "brick.fountain")
+  check("'.' of a long parenthetical in a Fountain file: one line both times",
+    #first == 2 and first[1]:match("^ +%(quietly.*room%)$") and vim.deep_equal(second, first), show(b))
+
+  first, second, b = replayed("ggjo<Tab>quietly, almost to himself, as if nobody else were in the room<CR>Fine.")
+  check("'.' of a long parenthetical elsewhere: wrapped at 40, hung at 17, the same both times",
+    #first == 4 and indent(first[1]) == 16 and indent(first[2]) == 17 and indent(first[3]) == 17 and #first[1] <= 40
+      and #first[2] <= 40 and first[3]:sub(-1) == ")" and vim.deep_equal(second, first), show(b))
+
+  first, second, b = replayed("ggjA<CR><Tab><Tab>dissolve to the next morning:<CR>ext. a very long scene heading location name here - day")
+  check("'.' of a long transition and scene heading: each one line, the same both times",
+    #first == 4 and vim.trim(first[2]) == "DISSOLVE TO THE NEXT MORNING:"
+      and first[4] == "EXT. A VERY LONG SCENE HEADING LOCATION NAME HERE - DAY" and vim.deep_equal(second, first), show(b))
+
+  -- a visual-block insert reaches every line of the block
+  local chan, lua = child()
+  local type = typer(chan)
+  lua("require('platen').enable()")
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  local d = string.rep(" ", 10) .. "aaa bbb ccc ddd eee fff ggg hhh"
+  lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)", { string.rep(" ", 22) .. "STEEL", d, d })
+  type("ggj0w<C-v>jIZZ <Esc>")
+  b = lines(lua)
+  local want = string.rep(" ", 10) .. "ZZ aaa bbb ccc ddd eee fff ggg hhh"
+  check("a visual-block insert reaches every line of the block", #b == 3 and b[2] == want and b[3] == want, show(b))
+  vim.fn.jobstop(chan)
+end
+
 io.stdout:write(fails == 0 and "ALL PASS\n" or (fails .. " FAILED\n"))
 if fails > 0 then os.exit(1) end

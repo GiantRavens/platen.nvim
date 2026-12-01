@@ -6,7 +6,7 @@ local M = {}
 
 local TW = 60 -- text width on the screenplay preset (1.5" / 1" margins)
 
--- indent from the left margin, wrap column (textwidth, 0 = none), uppercase
+-- indent from the left margin, wrap column (0 = none), uppercase
 local EL = {
   action = { indent = 0, wrap = 0 },
   scene = { indent = 0, wrap = 0, upper = true },
@@ -234,14 +234,44 @@ function M.is_fountain(buf)
   return vim.bo[buf].filetype == "fountain" or vim.api.nvim_buf_get_name(buf):match("%.fountain$") ~= nil
 end
 
--- textwidth follows the element under the cursor
-local function sync(buf)
-  local l = vim.api.nvim_win_get_cursor(0)[1]
+-- The right edge of each element. 'textwidth' is one number for the buffer,
+-- and nothing runs between the keys of a "." replay to change it as the
+-- replay moves from a character line to dialogue (Neovim 0.13 stopped running
+-- InsertCharPre there). 'formatexpr' is asked at every typed character, in a
+-- replay too, so the break is made here: textwidth is held at 1 only so that
+-- Neovim asks. v:char is the character about to go in at the cursor.
+function M.format()
+  if vim.api.nvim_get_mode().mode:sub(1, 1) ~= "i" then
+    return 0 -- gq, Replace mode: nothing to do
+  end
+  local buf = vim.api.nvim_get_current_buf()
+  local l, c = unpack(vim.api.nvim_win_get_cursor(0))
   local el = M.element(buf, l)
   local w = (el == "paren" and M.is_fountain(buf)) and 0 or EL[el].wrap
-  if vim.bo[buf].textwidth ~= w then
-    vim.bo[buf].textwidth = w
+  if w == 0 then
+    return 0
   end
+  local line = vim.api.nvim_get_current_line()
+  local before, after = line:sub(1, c), line:sub(c + 1)
+  if vim.fn.strdisplaywidth(before) + vim.fn.strdisplaywidth(vim.v.char) <= w then
+    return 0
+  end
+  local indent, cut = #before:match("^ *"), nil
+  for p in before:gmatch("() ") do -- the last blank before the cursor
+    if p > indent + 1 then
+      cut = p
+    end
+  end
+  if not cut then
+    return 0 -- one word wider than the element: it runs on
+  end
+  -- the word being typed goes down to the next line, at the same stop; a
+  -- parenthetical hangs one column in, inside its "("
+  local moved = before:sub(cut):gsub("^ +", "")
+  local hang = el == "paren" and string.rep(" ", EL.paren.indent + 1) or before:match("^ *")
+  vim.api.nvim_buf_set_lines(buf, l - 1, l, false, { rstrip(before:sub(1, cut - 1)), hang .. moved .. after })
+  vim.api.nvim_win_set_cursor(0, { l + 1, #hang + #moved })
+  return 0
 end
 
 -- ------------------------------------------------------------ page breaks
@@ -376,7 +406,7 @@ function M.is_attached(buf)
   return attached[bufnr(buf)] ~= nil
 end
 
-local SAVED = { "textwidth", "autoindent", "formatoptions", "expandtab", "shiftwidth", "softtabstop",
+local SAVED = { "textwidth", "formatexpr", "autoindent", "formatoptions", "expandtab", "shiftwidth", "softtabstop",
   "smartindent", "cindent", "indentexpr", "indentkeys" }
 
 function M.attach(buf)
@@ -398,7 +428,9 @@ function M.attach(buf)
   bo.cindent = false
   bo.indentexpr = "v:lua.require'platen.screenplay'.indent(v:lnum)"
   bo.indentkeys = "o,O"
-  bo.formatoptions = "t" -- auto-wrap at textwidth; no 'l', so long lines wrap too
+  bo.formatoptions = "t" -- auto-wrap; no 'l', so long lines wrap too
+  bo.textwidth = 1 -- every character past column 1 asks formatexpr (M.format)
+  bo.formatexpr = "v:lua.require'platen.screenplay'.format()"
   local map = function(lhs, fn, desc)
     vim.keymap.set("i", lhs, fn, { buffer = buf, expr = true, desc = "platen screenplay: " .. desc })
   end
@@ -406,9 +438,6 @@ function M.attach(buf)
   map("<Tab>", function() return M.tab(1) end, "next element / parenthetical")
   map("<S-Tab>", function() return M.tab(-1) end, "previous element")
   local group = vim.api.nvim_create_augroup("platen.screenplay." .. buf, { clear = true })
-  vim.api.nvim_create_autocmd({ "InsertEnter", "CursorMovedI" }, {
-    group = group, buffer = buf, callback = function() sync(buf) end,
-  })
   vim.api.nvim_create_autocmd("InsertCharPre", {
     group = group, buffer = buf,
     callback = function()
@@ -419,7 +448,6 @@ function M.attach(buf)
         end
         pending[buf] = nil
       end
-      sync(buf) -- also during "." replay, where CursorMovedI does not run
       local el = M.element(buf, l)
       if EL[el].upper then
         vim.v.char = vim.v.char:upper()

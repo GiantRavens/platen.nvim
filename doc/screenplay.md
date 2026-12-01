@@ -46,7 +46,7 @@ already draws the spaces exactly.
   uppercase as you go.
 - **Wrapping.** Dialogue and parentheticals break at their right edge, and the
   next line starts at the same stop, the way Vim breaks text at `textwidth`
-  with `autoindent`. Action and scene headings wrap softly at the margin like
+  with `autoindent` (decision 6 says how). Action and scene headings wrap softly at the margin like
   any other platen text.
 - **Transitions.** A transition is typed at the 6.0" stop (indent 45). When
   you leave the line with Enter or Esc, it moves right so that it ends on the
@@ -174,8 +174,9 @@ rolls in: `:Platen` sets the screenplay margins. On any other buffer,
    already wraps at the margin, and leaving it soft keeps it easy to edit.
 3. **The keys are mapped only in screenplay mode** (2026-11-29). Tab, Shift-Tab
    and Enter are buffer-local insert-mode maps that exist only while the mode
-   is on. The mode also sets `textwidth`, `autoindent`, `formatoptions`,
-   `expandtab`, `shiftwidth` (1), `softtabstop` (0) and `indentexpr`, and
+   is on. The mode also sets `textwidth` (1), `formatexpr`, `autoindent`,
+   `formatoptions`, `expandtab`, `shiftwidth` (1), `softtabstop` (0) and
+   `indentexpr`, and
    turning it off puts every one back. When rolling in a `.fountain` buffer
    turns the mode on, rolling out turns it off and puts the margins back.
    `:Platen screenplay off` puts back the margins that were set before the
@@ -184,8 +185,7 @@ rolls in: `:Platen` sets the screenplay margins. On any other buffer,
    maps that return what a typist would press: `<CR>`, `0<C-d>` to clear the
    indent, spaces to the stop, `<C-t>` (one column, with `shiftwidth` 1) to
    move a transition flush right. The insert is then plain typed text, so `.`,
-   macros and fast typing replay it exactly. A wrapped parenthetical's hang
-   comes from `indentexpr` for the same reason. The first version edited the
+   macros and fast typing replay it exactly. The first version edited the
    buffer from Lua, and `.` replayed garbage.
 5. **Page numbers and page breaks are print steps** (2026-11-30, the captain:
    "we can make page numbering a post output step"). `:PlatenPrint` adds the
@@ -193,3 +193,16 @@ rolls in: `:Platen` sets the screenplay margins. On any other buffer,
    written into the buffer or the `.fountain` file, which Fountain tools
    paginate for themselves. `(MORE)` sits at the character stop (3.7"), which
    is where Final Draft and the Hollywood Standard put it.
+6. **The right edge is `formatexpr`, not `textwidth`** (2026-12-01).
+   `textwidth` is one number for the whole buffer, and each element has its
+   own edge. The first version changed `textwidth` as the cursor moved, from
+   `CursorMovedI` and `InsertCharPre`. Nothing runs between the keys of a `.`
+   replay except what Neovim evaluates for each character, and Neovim 0.13
+   stopped running `InsertCharPre` there, so a replay that went from a
+   character line into dialogue never wrapped. `formatexpr` is asked at every
+   typed character, in a replay too, on every version. So the mode holds
+   `textwidth` at 1, which makes Neovim ask every time, and
+   `platen.screenplay.format` breaks the line when the element under the
+   cursor is full: the word being typed moves down to the same stop, or to
+   indent 17 inside a parenthetical. Text that is pasted is not broken, as
+   before. `gq` does nothing in screenplay mode.

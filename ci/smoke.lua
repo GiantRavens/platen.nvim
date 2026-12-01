@@ -47,6 +47,9 @@ ok, err = try("help platen-screenplay")
 check(":help platen-screenplay resolves (lazy built the help tags)", ok and vim.bo.filetype == "help", err)
 
 ok, err = try("checkhealth platen")
+vim.wait(5000, function() -- from Neovim 0.13 the report is written after the command returns
+  return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("text block", 1, true) ~= nil
+end)
 local report = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
 check(":checkhealth platen reports, with no errors",
   ok and report:find("text block", 1, true) and not report:find("ERROR", 1, true) and not report:find("No healthcheck found", 1, true),

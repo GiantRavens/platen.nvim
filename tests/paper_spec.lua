@@ -193,5 +193,38 @@ do
   vim.fn.jobstop(chan)
 end
 
+-- Every key lands in order, on screens where the sheet stops short of the
+-- strike point, and the cursor keeps the column it remembers. (Neovim 0.13:
+-- the carriage's scroll left the cursor a column short at each soft wrap.)
+do
+  for _, size in ipairs({ { 200, 40 }, { 100, 14 } }) do
+    for _, margins in ipairs({ "letter", "screenplay", "wide" }) do
+      local chan, lua = child(size[1], size[2])
+      lua("require('platen').setup({ margins = ... }); require('platen').enable()", margins)
+      vim.rpcrequest(chan, "nvim_input", "i")
+      for ch in para:gmatch(".") do
+        vim.rpcrequest(chan, "nvim_input", ch)
+        vim.wait(3)
+      end
+      vim.rpcrequest(chan, "nvim_input", "<Esc>0fMiO <Esc>")
+      vim.wait(40)
+      local got = lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)[1]")
+      check(("%s on %dx%d: a paragraph typed across the wraps reads as typed, and so does a word put in mid-line")
+        :format(margins, size[1], size[2]), got == para:gsub("Muse", "O Muse", 1), got)
+      vim.fn.jobstop(chan)
+    end
+  end
+  local chan, lua = child(200, 40)
+  local long = para .. " " .. para
+  lua([[vim.api.nvim_buf_set_lines(0, 0, -1, false, { ..., 'short', ... })
+    require('platen').setup({ screen_rows = false }) -- j and k by buffer line
+    require('platen').enable()]], long)
+  vim.rpcrequest(chan, "nvim_input", "gg0150ljj")
+  vim.wait(60)
+  local cur = lua("return vim.api.nvim_win_get_cursor(0)")
+  check("j through a short line comes back to the remembered column", cur[1] == 3 and cur[2] == 150, vim.inspect(cur))
+  vim.fn.jobstop(chan)
+end
+
 io.stdout:write(fails == 0 and "ALL PASS\n" or (fails .. " FAILED\n"))
 if fails > 0 then os.exit(1) end

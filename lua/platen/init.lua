@@ -375,12 +375,23 @@ local function carriage()
   -- Cursor on the strike line: the page window's bottom row.
   vim.api.nvim_win_call(win, function()
     local height = vim.api.nvim_win_get_height(win)
+    -- normal! cannot leave the cursor past the last character, where it sits
+    -- while typing at the end of a line: it comes back one column short, and
+    -- the next key lands before the last one typed. So the scroll puts the
+    -- cursor back, with the column it remembers for j and k. (Neovim 0.13
+    -- keeps the one-row window's skipcol when it grows, so the scroll runs at
+    -- every wrap; before that it rarely ran while typing.)
+    local was = vim.fn.winsaveview()
     for _ = 1, 4 do
       local delta = vim.fn.winline() - height
       if delta == 0 then
         break
       end
       vim.cmd("noautocmd normal! " .. math.abs(delta) .. (delta > 0 and "\5" or "\25")) -- <C-e> / <C-y>
+      local now = vim.fn.winsaveview()
+      if now.col ~= was.col or now.coladd ~= was.coladd or now.curswant ~= was.curswant then
+        vim.fn.winrestview({ lnum = was.lnum, col = was.col, coladd = was.coladd, curswant = was.curswant })
+      end
     end
   end)
 
