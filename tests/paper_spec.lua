@@ -226,5 +226,36 @@ do
   vim.fn.jobstop(chan)
 end
 
+-- The sheet never touches the edge of the screen: desk shows on both sides
+-- of the paper from the first column of a row to the last.
+do
+  local function desk(columns, opts)
+    local chan, lua = child(columns, 30)
+    lua("require('platen').setup(...); require('platen').enable()", opts or {})
+    vim.rpcrequest(chan, "nvim_input", "i")
+    local left, right = math.huge, math.huge
+    for ch in para:sub(1, 150):gmatch(".") do
+      vim.rpcrequest(chan, "nvim_input", ch)
+      vim.wait(3)
+      local x = lua("return vim.api.nvim_win_get_config(require('platen')._state().strip).col")
+      left, right = math.min(left, x), math.min(right, columns - 85 - x)
+    end
+    local text = lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)[1]")
+    vim.fn.jobstop(chan)
+    return left, right, text == para:sub(1, 150)
+  end
+  for _, columns in ipairs({ 100, 120, 160, 200 }) do
+    local left, right, ok = desk(columns)
+    check(("%d columns: at least 4 columns of desk each side of the sheet through two rows (least: %d left, %d right)")
+      :format(columns, left, right), left >= 4 and right >= 4 and ok)
+  end
+  local left, right = desk(89)
+  check(("89 columns: the 4 to spare are shared, 2 a side (%d left, %d right)"):format(left, right), left == 2 and right == 2)
+  left, right = desk(80)
+  check(("80 columns, narrower than the sheet: it starts at the left edge (%d)"):format(left), left == 0 and right < 0)
+  left, right = desk(120, { gutter = 0 })
+  check(("gutter = 0: the sheet travels edge to edge as before (%d left, %d right)"):format(left, right), left == 0 and right == 0)
+end
+
 io.stdout:write(fails == 0 and "ALL PASS\n" or (fails .. " FAILED\n"))
 if fails > 0 then os.exit(1) end

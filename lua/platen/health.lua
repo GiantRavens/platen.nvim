@@ -21,7 +21,9 @@ function M.check()
   end
 
   local g = p._geometry()
-  local hold = g.SW + g.TW - 1 -- geometry(): the strike column holds when L + TW - 1 <= W - SW + L
+  local gutter = math.max(0, tonumber(p.config.gutter) or 0)
+  -- geometry(): the strike column holds when G + L + TW - 1 <= W - SW - G + L
+  local hold = g.SW + g.TW - 1 + 2 * gutter
   if g.W < g.SW then
     h.warn(("screen is %d columns; the sheet needs %d to show whole"):format(g.W, g.SW))
   elseif g.W < hold then

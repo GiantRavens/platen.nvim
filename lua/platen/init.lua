@@ -32,6 +32,7 @@ M.config = {
   margins = "letter", -- preset name or { left, right, top, bottom }
   spacing = 1, -- line spacing lever: 1, 1.5, 2, 2.5, 3
   strike = 0.5, -- strike column: fraction of screen width, or an integer column
+  gutter = 4, -- desk columns the sheet never covers, each side (less on a narrow screen)
   platen_row = 0.62, -- strike line: fraction of screen height
   screen_rows = true, -- j/k move by wrapped row while active
   fountain = true, -- rolling in a .fountain buffer sets screenplay margins and mode
@@ -68,9 +69,13 @@ local function geometry()
   g.R = math.max(1, math.min(g.H - 3, math.floor(g.H * M.config.platen_row)))
   local s = M.config.strike
   local want = s < 1 and math.floor(g.W * s) or s
-  -- Carriage travel is bounded: the sheet can't leave the screen. Holding the
-  -- strike column for a whole row needs S in [L + TW - 1, W - SW + L].
-  local lo, hi = g.L + g.TW - 1, math.max(g.L, g.W - g.SW + g.L)
+  -- Carriage travel is bounded: the sheet can't leave the screen, and it stops
+  -- G columns short of either edge, so there is desk on both sides of the
+  -- paper wherever it is. A screen with less than 2G to spare shares what it
+  -- has. Holding the strike column for a whole row needs S in
+  -- [G + L + TW - 1, W - SW - G + L].
+  g.G = math.max(0, math.min(tonumber(M.config.gutter) or 0, math.floor((g.W - g.SW) / 2)))
+  local lo, hi = g.G + g.L + g.TW - 1, math.max(g.L, g.W - g.SW - g.G + g.L)
   g.S = (lo <= hi) and math.max(lo, math.min(want, hi)) or hi
   return g
 end
@@ -320,7 +325,7 @@ local function carriage()
   local c = vim.api.nvim_win_call(win, function()
     return vim.fn.wincol() - 1
   end)
-  local sheet_col = math.max(0, math.min(g.S - g.L - c, math.max(0, g.W - g.SW)))
+  local sheet_col = math.max(g.G, math.min(g.S - g.L - c, math.max(g.G, g.W - g.SW - g.G)))
 
   -- The sheet: rows already typed on this page, placed at the line spacing,
   -- counted back from the strike line. Its top edge is the page's top margin.

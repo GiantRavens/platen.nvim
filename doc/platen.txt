@@ -66,8 +66,10 @@ BEHAVIOUR                                        *platen-behaviour*
   |platen-options| `screen_rows`) and mouse clicks are ignored, so a stray
   click can't drop you out of it.
 - Moving to another normal window, or closing the page, turns it off.
-- Holding the strike column across a whole row needs about 150 screen
-  columns. On a narrower screen the sheet stops at the screen edge and the
+- The sheet never touches the edge of the screen: it stops a few columns
+  short on either side (option `gutter`), so there is desk on both sides of
+  the paper. Holding the strike column across a whole row needs about 160
+  screen columns. On a narrower screen the sheet stops at the gutter and the
   cursor travels the rest of the row.
 
 SCREENPLAY                                       *platen-screenplay*
@@ -111,6 +113,7 @@ Pass to `require("platen").setup()` or lazy.nvim `opts`:
     sheet        { width = 85, height = 66 }   sheet in pica columns x rows
     margins      "letter"                      preset or { left, right, top, bottom }
     strike       0.5                           strike column: fraction or column
+    gutter       4                             desk columns kept clear each side
     platen_row   0.62                          strike line: fraction of height
     screen_rows  true                          j/k by wrapped row while on
     fountain     true                          .fountain: screenplay mode
