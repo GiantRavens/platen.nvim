@@ -35,6 +35,7 @@ M.config = {
   gutter = 4, -- desk columns the sheet never covers, each side (less on a narrow screen)
   platen_row = 0.62, -- strike line: fraction of screen height
   screen_rows = true, -- j/k move by wrapped row while active
+  paging = true, -- scroll keys and the wheel roll the paper by rows while active
   fountain = true, -- rolling in a .fountain buffer sets screenplay margins and mode
 }
 
@@ -114,6 +115,7 @@ local function highlights()
   set("PlatenStop", { fg = "#c8553d", bg = "#2b2926", bold = true })
   set("PlatenPointer", { fg = "#1f1d1a", bg = "#d9b44a", bold = true })
   set("PlatenMachine", { fg = "#8f897c", bg = "#3a3733" })
+  set("PlatenVisual", { link = "Visual" })
 end
 
 -- ---------------------------------------------------------------- windows
@@ -125,6 +127,32 @@ end
 local MOUSE = { "<LeftMouse>", "<2-LeftMouse>", "<3-LeftMouse>", "<4-LeftMouse>", "<LeftDrag>",
   "<LeftRelease>", "<RightMouse>", "<RightDrag>", "<RightRelease>", "<MiddleMouse>" }
 local MOUSE_MODES = { "n", "i", "x", "s" }
+
+-- Paging. The live window is one row tall, so Neovim's own scroll keys all
+-- come out as "one line". Here they roll the paper instead, in wrapped rows:
+-- a row, half of the sheet that shows above the strike line, a whole page
+-- (the same row of the next sheet), or three rows for a notch of the wheel.
+-- Each is a cursor move, so the carriage follows and a count multiplies it.
+local function half()
+  local g = geometry()
+  return math.max(1, math.floor(g.R / g.sp / 2))
+end
+local function sheet()
+  return geometry().RPP
+end
+local PAGING = {
+  { { "n", "x" }, "<C-e>", 1 }, { { "n", "x" }, "<C-y>", -1 },
+  { { "n", "x" }, "<C-d>", half, 1 }, { { "n", "x" }, "<C-u>", half, -1 },
+  { { "n", "x" }, "<C-f>", sheet, 1 }, { { "n", "x" }, "<C-b>", sheet, -1 },
+  { { "n", "x", "i" }, "<PageDown>", sheet, 1 }, { { "n", "x", "i" }, "<PageUp>", sheet, -1 },
+  { { "n", "x", "i" }, "<ScrollWheelDown>", 3 }, { { "n", "x", "i" }, "<ScrollWheelUp>", -3 },
+}
+local function roll(rows, sign)
+  return function()
+    local n = (type(rows) == "function" and rows() * sign or rows) * vim.v.count1
+    pcall(vim.cmd, ("normal! %d%s"):format(math.abs(n), n > 0 and "gj" or "gk"))
+  end
+end
 
 local function float(buf, cfg, enter)
   cfg = vim.tbl_extend("force", {
@@ -178,7 +206,7 @@ end
 -- asking Neovim how many rows the prefix through that character occupies.
 local function line_rows(win, l, text)
   if text == "" then
-    return { "" }
+    return { "" }, { { 1, 0 } }
   end
   local h = rows_of(win, l)
   local starts = { 1 }
@@ -204,12 +232,13 @@ local function line_rows(win, l, text)
       lo = a
     end
   end
-  local rows = {}
+  local rows, spans = {}, {}
   for i, s in ipairs(starts) do
     local e = starts[i + 1] and (starts[i + 1] - 1) or #text
     rows[i] = (text:sub(s, e):gsub("%s+$", ""):gsub("\t", "    "))
+    spans[i] = { s, e } -- the row's bytes of the line, first and last
   end
-  return rows
+  return rows, spans
 end
 
 -- Cursor position in document rows: zero-based row from the top of the
@@ -224,30 +253,89 @@ local function cursor_rows(win)
     return vim.fn.virtcol(".") - 1
   end)
   local within = rows_of(win, lnum, vc + 1) - 1
-  return above + within, within, lnum
+  -- A character typed into the last column leaves the insert cursor past the
+  -- end of a full row, and Neovim draws it at the start of the next row, which
+  -- has no text yet, so the text height above does not count that row. The
+  -- cursor's display column does: it counts every cell, wrap filler included.
+  local pushed = math.floor(vc / vim.api.nvim_win_get_width(win))
+  if pushed > within then
+    return above + pushed, pushed, lnum, true
+  end
+  return above + within, within, lnum, false
 end
 
--- The `n` rows immediately above the cursor's row, nearest last.
+-- The `n` rows immediately above the cursor's row, nearest last. The second
+-- list says where each row comes from: its line, that line's text, and the
+-- row's first and last byte of it.
 local function rows_above(win, n, within, lnum)
-  local out = {}
+  local out, from = {}, {}
   local buf = vim.api.nvim_win_get_buf(win)
   local l = lnum
-  local rows = line_rows(win, l, vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1])
+  local text = vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1]
+  local rows, spans = line_rows(win, l, text)
   local idx = within -- rows[1..within] are above the cursor in its own line
   while #out < n do
-    if idx >= 1 then
+    if idx >= 1 and rows[idx] then
       table.insert(out, 1, rows[idx])
+      table.insert(from, 1, { l = l, text = text, s = spans[idx][1], e = spans[idx][2] })
       idx = idx - 1
+    elseif idx >= 1 then
+      idx = idx - 1 -- the empty row a full last row pushes the cursor onto
     else
       l = l - 1
       if l < 1 then
         break
       end
-      rows = line_rows(win, l, vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1])
+      text = vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1]
+      rows, spans = line_rows(win, l, text)
       idx = #rows
     end
   end
-  return out
+  return out, from
+end
+
+-- The Visual selection, as a function from a line and its text to the first
+-- and last selected byte of that line (nil when none of it is selected). Only
+-- the strike line is a real window, so Neovim highlights a selection there
+-- and nowhere else; the carriage paints the same thing onto the sheet.
+local KIND = { v = "v", V = "V", ["\22"] = "b", s = "v", S = "V", ["\19"] = "b" }
+local function selection(win)
+  local kind = KIND[vim.fn.mode()]
+  if not kind or vim.api.nvim_get_current_win() ~= win then
+    return nil
+  end
+  local p, q = vim.fn.getpos("v"), vim.fn.getpos(".")
+  local l1, c1, l2, c2 = p[2], p[3], q[2], q[3]
+  if l1 > l2 or (l1 == l2 and c1 > c2) then
+    l1, c1, l2, c2 = l2, c2, l1, c1
+  end
+  local function char_end(text, c) -- last byte of the character that starts at byte c
+    c = math.max(1, math.min(c, #text))
+    return c + vim.str_utf_end(text, c)
+  end
+  local left, right
+  if kind == "b" then
+    local a, b = vim.fn.virtcol("v", 1), vim.fn.virtcol(".", 1)
+    left, right = math.min(a[1], b[1]), math.max(a[2], b[2])
+    if vim.fn.winsaveview().curswant >= vim.v.maxcol then
+      right = vim.v.maxcol -- "$": to the end of every line
+    end
+  end
+  return function(l, text)
+    if l < l1 or l > l2 then
+      return nil
+    elseif kind == "V" or (kind == "v" and text == "") then
+      return 1, #text
+    elseif kind == "v" then
+      return (l == l1) and c1 or 1, (l == l2) and char_end(text, c2) or #text
+    end
+    if vim.fn.virtcol({ l, "$" }) - 1 < left then
+      return nil -- the line ends before the block starts
+    end
+    local a = vim.fn.virtcol2col(win, l, left)
+    local b = right >= vim.v.maxcol and #text or char_end(text, vim.fn.virtcol2col(win, l, right))
+    return a, b
+  end
 end
 
 -- ------------------------------------------------------------------- scale
@@ -318,7 +406,18 @@ local function carriage()
   place(win, g.R, 0, g.TW, 1)
 
   -- Vertical: which page, and which typed row of it, the cursor is on.
-  local dr, within, lnum = cursor_rows(win)
+  local dr, within, lnum, pushed = cursor_rows(win)
+  -- Pushed past a full row, the cursor is on a row its line does not have, and
+  -- Neovim draws the next line of the buffer there. Nothing has been typed on
+  -- that row yet, so it shows as paper: one row of blanks laid over the start
+  -- of the next line, for as long as the cursor is there.
+  local pbuf = vim.api.nvim_win_get_buf(win)
+  vim.api.nvim_buf_clear_namespace(pbuf, state.ns, 0, -1)
+  if pushed and lnum < vim.api.nvim_buf_line_count(pbuf) then
+    vim.api.nvim_buf_set_extmark(pbuf, state.ns, lnum, 0, {
+      virt_text = { { string.rep(" ", g.TW), "PlatenPaper" } }, virt_text_pos = "overlay", hl_mode = "replace",
+    })
+  end
   local page, rp = math.floor(dr / g.RPP), dr % g.RPP
 
   -- Horizontal: cursor column within its wrapped row (wincol validates it).
@@ -338,7 +437,9 @@ local function carriage()
     end
     table.insert(visible, 1, j)
   end
-  local above = rows_above(win, #visible, within, lnum)
+  local above, from = rows_above(win, #visible, within, lnum)
+  local selected = selection(win)
+  local marks = {} -- selected stretches of the sheet: row, first column, end column
   -- The page window starts at the top of the cursor's paragraph so Neovim
   -- never scrolls part of a line (which would paint "<<<" over the text). Its
   -- rows above the strike line are hidden under the sheet, which sits on top
@@ -356,6 +457,22 @@ local function carriage()
     local text = above[i - (#visible - #above)]
     if text and y >= sheet_top and y < g.R then
       lines[y - cover_top + 1] = pad .. text
+      local f = from[i - (#visible - #above)]
+      local a, b
+      if selected then
+        a, b = selected(f.l, f.text)
+      end
+      if a and f.text == "" then
+        marks[#marks + 1] = { y - cover_top, g.L } -- an empty line shows as one cell, as in Neovim
+      elseif a then
+        local lo, hi = math.max(a, f.s), math.min(b, f.e)
+        local function col(upto) -- sheet column after the row's bytes through `upto`
+          return math.min(#text, #(f.text:sub(f.s, upto):gsub("\t", "    ")))
+        end
+        if lo <= hi and col(hi) > col(lo - 1) then
+          marks[#marks + 1] = { y - cover_top, g.L + col(lo - 1), g.L + col(hi) }
+        end
+      end
     end
   end
   local sbuf = vim.api.nvim_win_get_buf(state.sheet)
@@ -363,6 +480,14 @@ local function carriage()
   vim.api.nvim_buf_clear_namespace(sbuf, state.ns, 0, -1)
   for y = cover_top, sheet_top - 1 do -- above this sheet's top edge: desk
     vim.api.nvim_buf_set_extmark(sbuf, state.ns, y - cover_top, 0, { line_hl_group = "PlatenDesk" })
+  end
+  for _, m in ipairs(marks) do
+    if m[3] then
+      vim.api.nvim_buf_set_extmark(sbuf, state.ns, m[1], m[2], { end_col = m[3], hl_group = "PlatenVisual" })
+    else
+      vim.api.nvim_buf_set_extmark(sbuf, state.ns, m[1], 0,
+        { virt_text = { { " ", "PlatenVisual" } }, virt_text_win_col = m[2] })
+    end
   end
 
   place(state.desk, 0, 0, g.W, g.H)
@@ -387,6 +512,15 @@ local function carriage()
     -- keeps the one-row window's skipcol when it grows, so the scroll runs at
     -- every wrap; before that it rarely ran while typing.)
     local was = vim.fn.winsaveview()
+    -- The window starts at the top of the cursor's paragraph, or as many rows
+    -- into it as do not fit above the strike line. Say so outright: resizing
+    -- the window twice a key can leave Neovim 0.13 with the scroll of one line
+    -- applied to the line above, and winline() below then reports the cursor
+    -- on the bottom row while the row painted there is the one before it.
+    local skip = math.max(0, within - (height - 1)) * vim.api.nvim_win_get_width(win)
+    if was.topline ~= lnum or was.skipcol ~= skip then
+      vim.fn.winrestview({ topline = lnum, skipcol = skip })
+    end
     for _ = 1, 4 do
       local delta = vim.fn.winline() - height
       if delta == 0 then
@@ -417,8 +551,8 @@ local function page_options(win)
   wo.signcolumn = "no"
   wo.foldcolumn = "0"
   wo.cursorline = false
-  wo.winhighlight = "NormalFloat:PlatenPaper,Normal:PlatenPaper,EndOfBuffer:PlatenPaper"
-  wo.fillchars = "eob: "
+  wo.winhighlight = "NormalFloat:PlatenPaper,Normal:PlatenPaper,EndOfBuffer:PlatenPaper,Visual:PlatenVisual"
+  wo.fillchars = "eob: ,lastline: " -- no "@@@" where the next line does not fit
 end
 
 function M.enable()
@@ -466,9 +600,17 @@ function M.enable()
   for _, key in ipairs(MOUSE) do
     vim.keymap.set(MOUSE_MODES, key, "<Nop>", { buffer = buf, desc = "platen: clicks keep the carriage" })
   end
+  state.paging = M.config.paging
+  if state.paging then
+    for _, p in ipairs(PAGING) do
+      vim.keymap.set(p[1], p[2], roll(p[3], p[4]), { buffer = buf, desc = "platen: roll the paper" })
+    end
+  end
 
   state.augroup = vim.api.nvim_create_augroup("platen", { clear = true })
-  vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "TextChanged", "TextChangedI", "InsertEnter", "InsertLeave" }, {
+  -- ModeChanged: v, V and Ctrl-v start a selection without moving the cursor
+  vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "TextChanged", "TextChangedI", "InsertEnter",
+    "InsertLeave", "ModeChanged" }, {
     group = state.augroup,
     callback = function()
       if state and vim.api.nvim_get_current_win() == state.page then
@@ -521,6 +663,7 @@ function M.disable()
     end
   end
   pcall(vim.api.nvim_del_augroup_by_id, s.augroup)
+  pcall(vim.api.nvim_buf_clear_namespace, s.buf, s.ns, 0, -1) -- the blank row laid over a next line
   if M.config.screen_rows then
     for _, mode in ipairs({ "n", "x" }) do
       pcall(vim.keymap.del, mode, "j", { buffer = s.buf })
@@ -529,6 +672,11 @@ function M.disable()
   end
   for _, key in ipairs(MOUSE) do
     pcall(vim.keymap.del, MOUSE_MODES, key, { buffer = s.buf })
+  end
+  if s.paging then
+    for _, p in ipairs(PAGING) do
+      pcall(vim.keymap.del, p[1], p[2], { buffer = s.buf })
+    end
   end
   local cursor
   if vim.api.nvim_win_is_valid(s.page) then

@@ -25,7 +25,7 @@ echo "$(nvim --version | head -1) on $(uname -sm)"
 
 # ---------- Tier 1 ----------
 hr; echo "Tier 1: specs, help tags, lint"
-for t in paper pages screenplay fountain; do
+for t in paper pages screenplay fountain screen; do
   out="$(nvim --headless -u NONE -l "tests/${t}_spec.lua" 2>&1)"; rc=$?
   n="$(echo "$out" | grep -c '^ok ')"
   if echo "$out" | grep -q '^UNV'; then

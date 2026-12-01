@@ -65,6 +65,17 @@ BEHAVIOUR                                        *platen-behaviour*
 - While the typewriter is on, `j` and `k` move by screen row (see
   |platen-options| `screen_rows`) and mouse clicks are ignored, so a stray
   click can't drop you out of it.
+- The scroll keys roll the paper, counted in rows as wrapped. CTRL-E and
+  CTRL-Y roll one row. CTRL-D and CTRL-U roll half of the sheet that shows
+  above the strike line. CTRL-F and CTRL-B, and <PageDown> and <PageUp>,
+  roll a whole page: the same row of the next or previous sheet. A notch of
+  the mouse wheel rolls three rows. Each one moves the cursor, since the
+  strike line is where the cursor is, and a count multiplies it. Option
+  `paging` turns this off.
+- A Visual selection (v, V or CTRL-V) is shaded on the rows above the strike
+  line as well as on it. The paper shows nothing below the strike line, so a
+  selection made downward is in view, and one made upward rolls out of sight
+  under the platen as you go; `o` swaps ends to bring it back.
 - Moving to another normal window, or closing the page, turns it off.
 - The sheet never touches the edge of the screen: it stops a few columns
   short on either side (option `gutter`), so there is desk on both sides of
@@ -116,12 +127,13 @@ Pass to `require("platen").setup()` or lazy.nvim `opts`:
     gutter       4                             desk columns kept clear each side
     platen_row   0.62                          strike line: fraction of height
     screen_rows  true                          j/k by wrapped row while on
+    paging       true                          scroll keys and wheel roll the paper
     fountain     true                          .fountain: screenplay mode
 
 HIGHLIGHTS                                       *platen-highlights*
 
 PlatenDesk, PlatenPaper, PlatenScale, PlatenScaleMajor, PlatenStop,
-PlatenPointer, PlatenMachine. All are defined with `default = true`, so a
-colorscheme can override them.
+PlatenPointer, PlatenMachine, PlatenVisual (a selection; links to Visual).
+All are defined with `default = true`, so a colorscheme can override them.
 
  vim:tw=78:ts=8:ft=help:norl:

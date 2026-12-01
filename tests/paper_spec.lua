@@ -257,5 +257,61 @@ do
   check(("gutter = 0: the sheet travels edge to edge as before (%d left, %d right)"):format(left, right), left == 0 and right == 0)
 end
 
+-- Paging: the scroll keys and the wheel roll the paper by wrapped rows.
+do
+  local chan, lua = child(200, 40)
+  lua([[
+    local para = ...
+    local t = {}
+    for i = 1, 200 do t[i] = "line " .. i end
+    t[150] = para -- five rows
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, t)
+    vim.cmd("normal! 10G") require("platen").enable()
+  ]], para)
+  local g = lua("return require('platen')._geometry()")
+  local half = math.floor(g.R / 2)
+  local function after(keys)
+    vim.rpcrequest(chan, "nvim_input", keys); vim.wait(40)
+    local r = lua(probe)
+    r.line, r.mode = lua("return vim.fn.line('.')"), lua("return vim.fn.mode()")
+    return r
+  end
+  local function moved(label, keys, want)
+    local r = after(keys)
+    check(("%s: line %d, on the strike line"):format(label, want), r.line == want and r.y == r.R,
+      ("line %d, row %d"):format(r.line, r.y))
+  end
+  moved("Ctrl-d rolls half the sheet above the strike line (" .. half .. " rows)", "<C-d>", 10 + half)
+  moved("Ctrl-u rolls it back", "<C-u>", 10)
+  moved("2 Ctrl-d: a count multiplies", "2<C-d>", 10 + 2 * half)
+  moved("Ctrl-b from there stops at the top of the document", "<C-b>", 1)
+  local r = after("5G<C-f>")
+  check("Ctrl-f: the same row of the next sheet", r.line == 59 and r.machine:match("page 2%s+line 5 of 54") ~= nil,
+    vim.trim(r.machine))
+  moved("Ctrl-b: and back", "<C-b>", 5)
+  moved("PageDown is Ctrl-f", "<PageDown>", 59)
+  moved("the wheel rolls three rows", "<ScrollWheelDown>", 62)
+  moved("and three back", "<ScrollWheelUp>", 59)
+  moved("Ctrl-e is one row", "<C-e>", 60)
+  moved("Ctrl-y is one row", "<C-y>", 59)
+  r = after("150G0<C-e><C-e>")
+  check("Ctrl-e inside a wrapped paragraph moves a row, not a line",
+    r.line == 150 and r.machine:match("line 44 of 54") ~= nil, vim.trim(r.machine))
+  r = after("20GV<C-d>")
+  local sel = lua("return { vim.fn.line('v'), vim.fn.line('.') }")
+  check("visual mode: Ctrl-d extends the selection", r.mode == "V" and sel[1] == 20 and sel[2] == 20 + half, vim.inspect(sel))
+  r = after("<Esc>30GA<PageDown>")
+  check("insert mode: PageDown rolls a sheet and keeps typing", r.mode == "i" and r.line == 84 and r.y == r.R,
+    ("mode %s line %d"):format(r.mode, r.line))
+  after("<Esc>")
+  lua("require('platen').disable()")
+  check("off: the scroll keys are Neovim's again",
+    lua("return vim.fn.maparg('<C-d>', 'n') == '' and vim.fn.maparg('<ScrollWheelUp>', 'i') == ''"))
+  lua("require('platen').setup({ paging = false }) vim.cmd('normal! 10G') require('platen').enable()")
+  r = after("<C-d>")
+  check("paging = false: Ctrl-d is left alone", lua("return vim.fn.maparg('<C-d>', 'n') == ''") and r.line == 11, "line " .. r.line)
+  vim.fn.jobstop(chan)
+end
+
 io.stdout:write(fails == 0 and "ALL PASS\n" or (fails .. " FAILED\n"))
 if fails > 0 then os.exit(1) end

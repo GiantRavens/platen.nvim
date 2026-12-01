@@ -7,11 +7,16 @@ with an error if any check fails, and only then.
 
 The checks come in two tiers.
 
-**Tier 1** needs only Neovim and takes about ten seconds.
+**Tier 1** needs only Neovim and takes about half a minute.
 
 - `tests/paper_spec.lua`, `tests/pages_spec.lua` and `tests/screenplay_spec.lua`
   drive a child Neovim with real keystrokes and check the buffer, the stops
   and the printed pages.
+- `tests/screen_spec.lua` checks what is painted. The specs above ask Neovim
+  where the windows and the cursor are, and a row can be hidden under the
+  sheet while all of those are right. This one runs Neovim as a terminal
+  program on a pseudo-terminal, types, and after every key reads the rows at
+  and above the strike line off the screen and compares them with the text.
 - `tests/fountain_spec.lua` types a scene, saves it as `.fountain`, and has
   [screenplain](https://github.com/vilcans/screenplain), a Fountain parser
   somebody else wrote, say what each line is. Without screenplain it is UNV.
@@ -38,7 +43,7 @@ network. If the README snippet stops working, this is where it shows.
 
 | Hook | What it runs | Where | How long |
 |---|---|---|---|
-| pre-commit | Tier 1 | on your machine, against your working files | about ten seconds |
+| pre-commit | Tier 1 | on your machine, against your working files | about half a minute |
 | pre-push | both tiers | in a fresh virtual Mac, against the exact commits being pushed | about two minutes |
 
 The pre-push hook hands its work to `macfactory-gate`, from

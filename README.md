@@ -39,6 +39,8 @@ Neovim 0.10 or later. With [lazy.nvim](https://github.com/folke/lazy.nvim):
 - `:Platen` rolls in a sheet. Run it again to roll it out.
 - `:Platen margins screenplay` or `:Platen spacing 2` changes the stops and the line spacing.
 - `:PlatenPrint` writes letter-size PDF pages of what you typed.
+- `Ctrl-d` and `Ctrl-u` roll half the visible sheet, `Ctrl-f` and `Ctrl-b` a whole page, and the mouse wheel three rows.
+- A selection (`v`, `V`, `Ctrl-v`) is shaded on the rows above the strike line too.
 
 ## Screenplays
 
@@ -86,7 +88,7 @@ Steel enters, phone to his ear.
 
 ## Tests
 
-`make test` runs the specs in a few seconds. `ci/README.md` has the rest: a
+`make test` runs the specs in about half a minute. `ci/README.md` has the rest: a
 stranger's install, a clean-Mac virtual machine before each push, and Neovim
 0.10 through nightly on GitHub.
 
