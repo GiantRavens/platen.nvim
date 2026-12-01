@@ -343,7 +343,7 @@ local function carriage()
 
   local pad = string.rep(" ", g.L)
   local lines = {}
-  for y = cover_top, g.R - 1 do
+  for _ = cover_top, g.R - 1 do
     lines[#lines + 1] = ""
   end
   for i, j in ipairs(visible) do

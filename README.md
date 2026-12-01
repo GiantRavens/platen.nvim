@@ -50,6 +50,26 @@ its width. The file is plain spaced text, which is valid
 itself. `:PlatenPrint` breaks the pages the studio way, with page numbers,
 `(MORE)` and `(CONT'D)`.
 
+| To type | Press |
+|---|---|
+| Scene heading | type `int. kitchen - night` on an empty line |
+| Action | nothing: it is where Enter leaves you |
+| Character | Tab on an empty line, then the name |
+| Dialogue | Enter after the name |
+| Parenthetical | Tab after the name, or Tab on an empty dialogue line |
+| Transition | Tab twice on an empty line; Enter or Esc sends it flush right |
+| Shot | Tab four times on an empty line |
+
+Tab on an empty line goes round action, character, transition, scene heading,
+shot; Shift-Tab goes back. Enter on an empty line drops out to action. So a
+line of dialogue, from the end of an action paragraph, is:
+
+```
+Enter  Tab  steel  Enter  So much for retirement!  Enter
+```
+
+and the page reads:
+
 ```
 INT. KITCHEN - NIGHT
 
@@ -63,6 +83,12 @@ Steel enters, phone to his ear.
 ```
 
 `:help platen` has the rest.
+
+## Tests
+
+`make test` runs the specs in a few seconds. `ci/README.md` has the rest: a
+stranger's install, a clean-Mac virtual machine before each push, and Neovim
+0.10 through nightly on GitHub.
 
 ## Sound
 

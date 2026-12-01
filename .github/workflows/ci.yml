@@ -1,0 +1,31 @@
+name: ci
+# ci/test.sh, both tiers, on every Neovim the README promises. The clean-Mac
+# VM run happens before push, on the author's Mac (ci/README.md).
+on: [push, pull_request]
+jobs:
+  test:
+    name: ${{ matrix.os }} / nvim ${{ matrix.nvim }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.nvim == 'nightly' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        nvim: [v0.10.4, stable, nightly]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.nvim }}
+      - name: screenplain, the Fountain parser tests/fountain_spec.lua asks
+        run: pipx install screenplain
+      - name: ci/test.sh
+        run: PLATEN_REQUIRE_FOUNTAIN=1 ci/test.sh
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: lunarmodules/luacheck@v1
+        with:
+          args: lua plugin tests ci
