@@ -78,7 +78,13 @@ if vim.fn.filereadable(fdx) == 1 then
     local parts = {}
     for t in body:gmatch("<Text[^>]*>(.-)</Text>") do parts[#parts + 1] = t end
     local text = table.concat(parts, " "):gsub("&apos;", "'"):gsub("&quot;", '"'):gsub("&amp;", "&")
-    got[#got + 1] = { kind, vim.trim((text:gsub("%s+", " "))) }
+    text = vim.trim((text:gsub("%s+", " ")))
+    local last = got[#got]
+    if kind == "Dialogue" and last and last[1] == "Dialogue" then
+      last[2] = last[2] .. " " .. text -- screenplain writes a paragraph for each line of a speech
+    else
+      got[#got + 1] = { kind, text }
+    end
   end
 end
 
