@@ -65,8 +65,12 @@ skipped and how to make it run, and lets the push go ahead; set
 
 GitHub Actions (`.github/workflows/ci.yml`) runs `ci/test.sh`, both tiers, on
 Linux with Neovim 0.10.4 (the oldest the README promises), stable and
-nightly, and on macOS with stable. There is one Mac job because GitHub's
-macOS runners are often short, and a job they never start fails the run. It installs screenplain, and there a missing parser is a failure,
+nightly. It installs screenplain, and there a missing parser is a failure,
 not UNV. A separate job runs luacheck. A nightly failure is reported but does
-not fail the run. The hosted runners cannot start a virtual Mac, so the
-clean-Mac test runs only in the pre-push hook.
+not fail the run.
+
+There is no macOS job on GitHub. Its macOS runners are often short, and a job
+they never start is cancelled, which failed the run with every test green.
+macOS is tested by the clean-Mac gate in the pre-push hook, so a push from a
+machine without that hook (a Linux box, the GitHub web editor) reaches GitHub
+with no macOS test behind it.

@@ -4,20 +4,16 @@ name: ci
 on: [push, pull_request]
 jobs:
   test:
-    name: ${{ matrix.os }} / nvim ${{ matrix.nvim }}
-    runs-on: ${{ matrix.os }}
+    name: ubuntu-latest / nvim ${{ matrix.nvim }}
+    runs-on: ubuntu-latest
     continue-on-error: ${{ matrix.nvim == 'nightly' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        # Linux only. GitHub's macOS runners are short, and a job they never
+        # start is cancelled, which fails the run with every test green.
+        # macOS is tested on every push by the clean-Mac gate (ci/README.md).
         nvim: [v0.10.4, stable, nightly]
-        # One hosted Mac job: GitHub's macOS runners are short, and a job they
-        # never start is cancelled, which fails the run. macOS is tested on
-        # every push by the clean-Mac gate (ci/README.md).
-        include:
-          - os: macos-latest
-            nvim: stable
     steps:
       - uses: actions/checkout@v4
       - uses: rhysd/action-setup-vim@v1
