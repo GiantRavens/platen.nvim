@@ -440,8 +440,17 @@ function M.attach(buf)
       local line = vim.api.nvim_get_current_line()
       if line ~= "" and vim.trim(line) == "" then
         vim.api.nvim_buf_set_lines(buf, l - 1, l, false, { "" }) -- a line of spaces is not blank to Fountain
-      elseif EL[el].upper and line ~= line:upper() then
-        vim.api.nvim_buf_set_lines(buf, l - 1, l, false, { line:upper() }) -- pasted text skips InsertCharPre
+      else
+        local fixed = EL[el].upper and line:upper() or line -- pasted text skips InsertCharPre
+        if el == "transition" then
+          -- Esc ends the line as Enter would: flush right. A script's last
+          -- line (FADE OUT.) is left this way, never with Enter.
+          local text = vim.trim(fixed)
+          fixed = string.rep(" ", math.max(40, TW - vim.fn.strdisplaywidth(text))) .. text
+        end
+        if fixed ~= line then
+          vim.api.nvim_buf_set_lines(buf, l - 1, l, false, { fixed })
+        end
       end
     end,
   })

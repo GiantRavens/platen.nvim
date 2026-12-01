@@ -49,8 +49,9 @@ already draws the spaces exactly.
   with `autoindent`. Action and scene headings wrap softly at the margin like
   any other platen text.
 - **Transitions.** A transition is typed at the 6.0" stop (indent 45). When
-  you leave the line with Enter, it moves right so that it ends on the right
-  margin: `CUT TO:` lands at indent 53. A transition longer than 20
+  you leave the line with Enter or Esc, it moves right so that it ends on the
+  right margin: `CUT TO:` lands at indent 53, and the `FADE OUT.` that ends a
+  script at 51. A transition longer than 20
   characters stops at indent 40 and runs past the margin, because a smaller
   indent would make it a character line.
 - **Parentheticals.** Choosing Parenthetical types `(`. Enter closes it with

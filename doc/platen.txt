@@ -83,7 +83,7 @@ element it is:
     dialogue        10     45         as typed
     parenthetical   16     40 *       as typed, ( and ) added
     character       22     -          upper
-    transition      45     -          upper, moved flush right on Enter
+    transition      45     -          upper, flush right on Enter or Esc
 
     * In a Fountain buffer a parenthetical does not wrap. It stays one line,
       because Fountain reads anything after a break inside one as dialogue.

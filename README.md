@@ -40,6 +40,28 @@ Neovim 0.10 or later. With [lazy.nvim](https://github.com/folke/lazy.nvim):
 - `:Platen margins screenplay` or `:Platen spacing 2` changes the stops and the line spacing.
 - `:PlatenPrint` writes letter-size PDF pages of what you typed.
 
+## Screenplays
+
+`:Platen screenplay` sets the stops a screenwriter set: scene heading, action,
+character, parenthetical, dialogue, transition. Tab picks the element, Enter
+ends it and moves to the next, and each one lands at its stop, in its case, at
+its width. The file is plain spaced text, which is valid
+[Fountain](https://fountain.io), and a `.fountain` file turns the mode on by
+itself. `:PlatenPrint` breaks the pages the studio way, with page numbers,
+`(MORE)` and `(CONT'D)`.
+
+```
+INT. KITCHEN - NIGHT
+
+Steel enters, phone to his ear.
+
+                      STEEL
+                (starting the engine)
+          So much for retirement!
+
+                                                     CUT TO:
+```
+
 `:help platen` has the rest.
 
 ## Sound

@@ -352,5 +352,24 @@ do
   vim.fn.jobstop(chan)
 end
 
+-- 4. A script ends on a transition left with Esc, not Enter.
+do
+  local chan, lua = child()
+  local type = typer(chan)
+  lua("require('platen').enable()")
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  type("iBrick floats.<CR><Tab><Tab>fade out.<Esc>")
+  local b = lines(lua)
+  check("FADE OUT. left with Esc lands flush right (indent 51), as Enter would leave it",
+    b[#b] == string.rep(" ", 51) .. "FADE OUT.", show(b))
+  type("A<Esc>")
+  check("entering and leaving the line again does not move it", lines(lua)[#b] == b[#b], show(lines(lua)))
+  type("othe end of a very long transition:<Esc>") -- o keeps the stop of the line above
+  b = lines(lua)
+  check("a long transition left with Esc stops at indent 40, still a transition",
+    indent(b[#b]) == 40 and lua("return require('platen.screenplay').element(0, ...)", #b) == "transition", show(b))
+  vim.fn.jobstop(chan)
+end
+
 io.stdout:write(fails == 0 and "ALL PASS\n" or (fails .. " FAILED\n"))
 if fails > 0 then os.exit(1) end
