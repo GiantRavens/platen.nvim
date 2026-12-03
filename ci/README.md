@@ -7,7 +7,7 @@ with an error if any check fails, and only then.
 
 The checks come in two tiers.
 
-**Tier 1** needs only Neovim and takes about half a minute.
+**Tier 1** needs only Neovim and takes about two minutes.
 
 - `tests/paper_spec.lua`, `tests/pages_spec.lua` and `tests/screenplay_spec.lua`
   drive a child Neovim with real keystrokes and check the buffer, the stops
@@ -17,9 +17,18 @@ The checks come in two tiers.
   sheet while all of those are right. This one runs Neovim as a terminal
   program on a pseudo-terminal, types, and after every key reads the rows at
   and above the strike line off the screen and compares them with the text.
+- `tests/edit_spec.lua` does the same for edits anywhere in a document:
+  Backspace and Delete across wraps and joins, `x`, `dd`, `J`, undo, put,
+  page breaks, held keys, multibyte text, screenplay mode, and seeded random
+  walks. Its oracle lays the buffer out on its own and reads the screen as
+  Neovim left it, with no forced redraw. `PLATEN_CASE=text` runs only the
+  cases whose name holds that text, `PLATEN_SEED=n` replays one random walk,
+  and `PLATEN_INIT=path` runs the child Neovim on a real config.
 - `tests/fountain_spec.lua` types a scene, saves it as `.fountain`, and has
   [screenplain](https://github.com/vilcans/screenplain), a Fountain parser
   somebody else wrote, say what each line is. Without screenplain it is UNV.
+  Install it with `uv tool install screenplain` or `pipx install screenplain`.
+  It is for testing only: platen never runs it while you write or print.
 - The help tags build with no duplicates.
 - `luacheck` finds nothing. Without luacheck it is UNV.
 

@@ -11,7 +11,7 @@ if vim.fn.executable("screenplain") == 0 then
     io.stdout:write("FAIL screenplain is not on PATH and PLATEN_REQUIRE_FOUNTAIN=1\n1 FAILED\n")
     os.exit(1)
   end
-  io.stdout:write("UNV  screenplain is not on PATH (pipx install screenplain); no parser has read the scene\n")
+  io.stdout:write("UNV  screenplain is not on PATH (uv tool install screenplain, or pipx); no parser has read the scene\n")
   os.exit(0)
 end
 

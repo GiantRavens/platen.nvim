@@ -90,7 +90,7 @@ Steel enters, phone to his ear.
 
 ## Tests
 
-`make test` runs the specs in about half a minute. `ci/README.md` has the rest: a
+`make test` runs the specs in about two minutes. `ci/README.md` has the rest: a
 stranger's install, a clean-Mac virtual machine before each push, and Neovim
 0.10 through nightly on GitHub.
 
