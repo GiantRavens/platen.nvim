@@ -62,7 +62,9 @@ itself. `:PlatenPrint` breaks the pages the studio way, with page numbers,
 | Transition | Tab twice on an empty line; Enter or Esc sends it flush right |
 | Shot | Tab four times on an empty line |
 
-Tab on an empty line goes round action, character, transition, scene heading,
+The readout below the ruler names the element you are on (`ACTION`,
+`CHARACTER`, `DIALOGUE` and so on), so as Tab goes round you can see where
+it is. Tab on an empty line goes round action, character, transition, scene heading,
 shot; Shift-Tab goes back. Enter on an empty line drops out to action. So a
 line of dialogue, from the end of an action paragraph, is:
 

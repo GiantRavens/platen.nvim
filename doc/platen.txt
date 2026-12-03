@@ -113,6 +113,11 @@ In insert mode:
                parenthetical, and back.
     <S-Tab>    Cycle the other way.
 
+The readout below the ruler starts with the element of the cursor's line,
+by its script name: SCENE HEADING, ACTION, SHOT, CHARACTER, PARENTHETICAL,
+DIALOGUE or TRANSITION. It changes as Tab cycles an empty line, and goes
+when screenplay mode is turned off.
+
 The file stays plain spaced text, which is valid Fountain: Fountain ignores
 leading spaces outside action. Rolling in a `.fountain` buffer turns
 screenplay mode on (option `fountain`). Design notes: doc/screenplay.md.
@@ -133,7 +138,8 @@ Pass to `require("platen").setup()` or lazy.nvim `opts`:
 HIGHLIGHTS                                       *platen-highlights*
 
 PlatenDesk, PlatenPaper, PlatenScale, PlatenScaleMajor, PlatenStop,
-PlatenPointer, PlatenMachine, PlatenVisual (a selection; links to Visual).
+PlatenPointer, PlatenMachine, PlatenElement (the screenplay element in the
+readout), PlatenVisual (a selection; links to Visual).
 All are defined with `default = true`, so a colorscheme can override them.
 
  vim:tw=78:ts=8:ft=help:norl:

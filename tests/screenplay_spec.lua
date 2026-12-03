@@ -427,5 +427,56 @@ do
   vim.fn.jobstop(chan)
 end
 
+-- The readout below the ruler names the element the cursor's line is, as a
+-- script names it, after every key: Tab cycling an empty line, Enter moving
+-- on, and nothing at all once screenplay mode is off.
+do
+  local chan, lua = child()
+  local type = typer(chan)
+  lua("require('platen').enable()")
+  local function shown()
+    return lua([[
+      local s = require("platen")._state()
+      local row = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(s.machine), 1, 2, false)[1] or ""
+      return vim.trim(row):match("^(%u[%u ]*%u)    page") or ""
+    ]])
+  end
+  check("readout: no element name with screenplay mode off", shown() == "", shown())
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay on")
+  check("readout: ACTION on an empty line once the mode is on", shown() == "ACTION", shown())
+  local seen = {}
+  type("i")
+  for _ = 1, 5 do
+    type("<Tab>")
+    seen[#seen + 1] = shown()
+  end
+  check("readout: Tab on an empty line names each element in turn",
+    table.concat(seen, ",") == "CHARACTER,TRANSITION,SCENE HEADING,SHOT,ACTION", table.concat(seen, ","))
+  local walk = {}
+  local function step(keys)
+    type(keys)
+    walk[#walk + 1] = shown()
+  end
+  step("INT. KITCHEN - DAY")
+  step("<CR>")
+  step("Steel walks in.")
+  step("<CR><Tab>")
+  step("STEEL")
+  step("<Tab>")
+  step("wryly)<CR>")
+  step("So much for retirement.")
+  step("<CR>")
+  step("<CR><Tab><Tab>")
+  step("CUT TO:<Esc>")
+  check("readout: a scene typed through, each element named as the cursor reaches it",
+    table.concat(walk, ",") == "SCENE HEADING,ACTION,ACTION,CHARACTER,CHARACTER,PARENTHETICAL,DIALOGUE,"
+      .. "DIALOGUE,ACTION,TRANSITION,TRANSITION", table.concat(walk, ","))
+  type("gg")
+  check("readout: moving the cursor names the line it lands on", shown() == "SCENE HEADING", shown())
+  vim.rpcrequest(chan, "nvim_command", "Platen screenplay off")
+  check("readout: the name goes when the mode does", shown() == "", shown())
+  vim.fn.jobstop(chan)
+end
+
 io.stdout:write(fails == 0 and "ALL PASS\n" or (fails .. " FAILED\n"))
 if fails > 0 then os.exit(1) end

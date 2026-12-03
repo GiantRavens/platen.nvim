@@ -120,6 +120,13 @@ speaker after dialogue, press Enter and then Tab.
 - **Tab on an empty Dialogue line** turns it into a Parenthetical, and Tab on
   an empty Parenthetical (just `(`) turns it back into Dialogue.
 - **Tab inside text** that is none of the above inserts a Tab as usual.
+- **The readout names the element.** The machine readout below the ruler
+  starts with the element of the cursor's line, by its script name (SCENE
+  HEADING, ACTION, SHOT, CHARACTER, PARENTHETICAL, DIALOGUE, TRANSITION), in
+  the pointer's gold. It is read from the indent like everything else, so it
+  follows Tab round the cycle and is right on a file reopened tomorrow. It is
+  on the readout row, not a row of its own, because on a short screen the
+  machine body is one row.
 
 The usual case, from the end of an action paragraph:
 

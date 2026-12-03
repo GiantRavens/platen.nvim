@@ -115,6 +115,7 @@ local function highlights()
   set("PlatenStop", { fg = "#c8553d", bg = "#2b2926", bold = true })
   set("PlatenPointer", { fg = "#1f1d1a", bg = "#d9b44a", bold = true })
   set("PlatenMachine", { fg = "#8f897c", bg = "#3a3733" })
+  set("PlatenElement", { fg = "#d9b44a", bg = "#3a3733", bold = true })
   set("PlatenVisual", { link = "Visual" })
 end
 
@@ -384,13 +385,38 @@ local function draw_scale(g, sheet_col)
     { end_col = p0 + #cells[g.S + 1], hl_group = "PlatenPointer", priority = 200 })
 end
 
-local function draw_machine(g, page, rp, c)
+-- The element the cursor's line is, named as a script names it, in screenplay
+-- mode only. The indent is the element (doc/screenplay.md), so Tab cycling an
+-- empty line shows each element's name as the line moves to its stop.
+local ELEMENT_NAME = {
+  scene = "SCENE HEADING", action = "ACTION", shot = "SHOT", character = "CHARACTER",
+  paren = "PARENTHETICAL", dialogue = "DIALOGUE", transition = "TRANSITION",
+}
+M.element_names = ELEMENT_NAME
+
+local function element_at(buf, lnum)
+  local sp = require("platen.screenplay")
+  if not sp.is_attached(buf) then
+    return nil
+  end
+  return ELEMENT_NAME[sp.element(buf, lnum)]
+end
+
+local function draw_machine(g, page, rp, c, lnum)
   local buf = vim.api.nvim_win_get_buf(state.machine)
   local m = margins()
   local info = string.format("page %d    line %d of %d    col %d of %d    spacing %s    margins %d / %d",
     page + 1, rp + 1, g.RPP, c + 1, g.TW, tostring(g.sp), m.left, m.right)
-  local pad = math.max(0, math.floor((g.W - vim.fn.strdisplaywidth(info)) / 2))
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "", string.rep(" ", pad) .. info })
+  local label = element_at(state.buf, lnum)
+  local text = label and (label .. "    " .. info) or info
+  local pad = math.max(0, math.floor((g.W - vim.fn.strdisplaywidth(text)) / 2))
+  -- The readout is the first row of the machine that always shows (the body
+  -- is a single row on a short screen), so the element name leads it.
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "", string.rep(" ", pad) .. text })
+  vim.api.nvim_buf_clear_namespace(buf, state.ns, 0, -1)
+  if label then
+    vim.api.nvim_buf_set_extmark(buf, state.ns, 1, pad, { end_col = pad + #label, hl_group = "PlatenElement" })
+  end
 end
 
 -- ---------------------------------------------------------------- carriage
@@ -535,7 +561,7 @@ local function carriage()
   end)
 
   draw_scale(g, sheet_col)
-  draw_machine(g, page, rp, c)
+  draw_machine(g, page, rp, c, lnum)
 end
 
 -- ---------------------------------------------------------------- lifecycle
